@@ -15,17 +15,23 @@ jobs:
       - name: 2. Instalar PS3DK
         uses: BenjiThatFoxGuy/setup-ps3dk@main
 
-      - name: 3. Compilar main.cpp
+      - name: 3. Crear puente lv2/thread.h
         run: |
-          export PATH="/home/runner/.cache/setup-ps3dk/v0.28.0/ps3dev/ppu/bin:$PATH"
+          mkdir -p local_include/lv2
+          echo '#include <sys/thread.h>' > local_include/lv2/thread.h
+
+      - name: 4. Compilar main.cpp
+        run: |
+          export PATH="$PS3DK/bin:$PATH"
           echo "=== INICIO COMPILACION ==="
           ppu-g++ -std=gnu++11 -O2 -Wall \
-            -I"/home/runner/.cache/setup-ps3dk/v0.28.0/ps3dev/ps3dk/ppu/include" \
-            -I"/home/runner/.cache/setup-ps3dk/v0.28.0/ps3dev/ps3dk/include" \
+            -I"local_include" \
+            -I"$PS3DK/ppu/include" \
+            -I"$PS3DK/ppu/include/sys" \
             -c main.cpp -o main.o 2>&1 | tee build_error.log || true
           echo "=== FIN COMPILACION ==="
 
-      - name: 4. Guardar logs y resultado
+      - name: 5. Guardar logs y resultado
         uses: actions/upload-artifact@v4
         with:
           name: resultado-compilacion
