@@ -22,6 +22,8 @@ jobs:
 
           mkdir -p local_include/cell/gcm
           touch local_include/cell/gcm/ps3tc_fifo_wrap.h
+          touch local_include/cell/gcm/gcm_cg_func.h
+          touch local_include/cell/gcm/gcm_enum.h
 
       - name: 4. Compilar main.cpp
         run: |
