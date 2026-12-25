@@ -17,11 +17,11 @@ jobs:
 
       - name: 3. Compilar main.cpp
         run: |
-          export PATH="$PS3DK/bin:$PATH"
+          export PATH="/home/runner/.cache/setup-ps3dk/v0.28.0/ps3dev/ppu/bin:$PATH"
           echo "=== INICIO COMPILACION ==="
           ppu-g++ -std=gnu++11 -O2 -Wall \
-            -I"$PS3DK/ppu/include" \
-            -I"$PS3DK/include" \
+            -I"/home/runner/.cache/setup-ps3dk/v0.28.0/ps3dev/ps3dk/ppu/include" \
+            -I"/home/runner/.cache/setup-ps3dk/v0.28.0/ps3dev/ps3dk/include" \
             -c main.cpp -o main.o 2>&1 | tee build_error.log || true
           echo "=== FIN COMPILACION ==="
 
