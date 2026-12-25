@@ -157,7 +157,7 @@ jobs:
           print("main.cpp parcheado")
           PY
 
-      - name: 5. Compilar main.cpp
+      - name: 5. Compilar main.cpp y alias de hilos
         run: |
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
           echo "=== INICIO COMPILACION ==="
@@ -168,7 +168,15 @@ jobs:
             -c main.cpp -o main.o 2>&1 | tee build_error.log || true
           echo "=== FIN COMPILACION ==="
 
-      - name: 6. Diagnostico corto y enlazado
+          cat > thread_alias.S << 'EOF'
+          .globl __lv2_ppu_thread_create
+          .set __lv2_ppu_thread_create, __sys_ppu_thread_create
+          .globl __lv2_thread_exit
+          .set __lv2_thread_exit, __sys_ppu_thread_exit
+          EOF
+          ppu-gcc -c thread_alias.S -o thread_alias.o
+
+      - name: 6. Prueba de enlace y ayuda de nidgen
         run: |
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
           mkdir -p local_lib
@@ -184,18 +192,21 @@ jobs:
             -T "$PS3DK/ppu/lib/lv2-prx.ld" \
             -o CharaEdition.elf \
             "$PS3DK/ppu/lib/lv2-prx-crt.o" \
-            main.o \
+            main.o thread_alias.o \
             -Llocal_lib \
             -L"$PS3DK/ppu/lib" \
             -L"$PS3DEV/ppu/lib" \
             -Wl,--start-group $STUBS -lm -lstdc++ -Wl,--end-group \
             2>&1 | tee link_error.log || true
 
-          echo "=== ERROR DE ENLACE (20 lineas) ==="
-          grep -E "undefined reference|error:" link_error.log | head -n 15 || true
+          echo "=== FALTANTES UNICOS ==="
+          grep -o "undefined reference to \`[^']*'" link_error.log | sort -u || true
 
-          echo "=== SIMBOLOS DE HILOS EN LV2 ==="
-          nm -g "$PS3DK/ppu/lib/liblv2_stub.a" 2>/dev/null | grep -i -E "ppu_thread|thread_exit|thread_create" | head -n 10 || true
+          echo "=== NIDGEN STUB HELP ==="
+          nidgen stub --help 2>&1 | head -n 15 || true
 
-          echo "=== NIDGEN AYUDA ==="
-          nidgen --help 2>&1 | head -n 10 || true
+          echo "=== NIDGEN CALCULO NIDS ==="
+          nidgen nid cellGcmSetFlip cellPadGetData cellDbgFontInit cellDbgFontExit cellDbgFontPrintf cellDbgFontDraw 2>&1 || true
+
+          echo "=== ARCHIVOS EN PS3DK_SOURCE ==="
+          find "$PS3DK_SOURCE" -maxdepth 3 -type f | head -n 25 || true
