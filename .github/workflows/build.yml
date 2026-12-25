@@ -157,7 +157,7 @@ jobs:
           print("main.cpp parcheado")
           PY
 
-      - name: 5. Compilar main.cpp y alias de hilos
+      - name: 5. Compilar main.cpp y alias reales de hilos
         run: |
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
           echo "=== INICIO COMPILACION ==="
@@ -169,14 +169,17 @@ jobs:
           echo "=== FIN COMPILACION ==="
 
           cat > thread_alias.S << 'EOF'
+          .text
           .globl __lv2_ppu_thread_create
-          .set __lv2_ppu_thread_create, __sys_ppu_thread_create
+          __lv2_ppu_thread_create:
+              b __sys_ppu_thread_create
           .globl __lv2_thread_exit
-          .set __lv2_thread_exit, __sys_ppu_thread_exit
+          __lv2_thread_exit:
+              b __sys_ppu_thread_exit
           EOF
           ppu-gcc -c thread_alias.S -o thread_alias.o
 
-      - name: 6. Prueba de enlace y ayuda de nidgen
+      - name: 6. Enlace y formato YAML de nidgen
         run: |
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
           mkdir -p local_lib
@@ -202,11 +205,5 @@ jobs:
           echo "=== FALTANTES UNICOS ==="
           grep -o "undefined reference to \`[^']*'" link_error.log | sort -u || true
 
-          echo "=== NIDGEN STUB HELP ==="
-          nidgen stub --help 2>&1 | head -n 15 || true
-
-          echo "=== NIDGEN CALCULO NIDS ==="
-          nidgen nid cellGcmSetFlip cellPadGetData cellDbgFontInit cellDbgFontExit cellDbgFontPrintf cellDbgFontDraw 2>&1 || true
-
-          echo "=== ARCHIVOS EN PS3DK_SOURCE ==="
-          find "$PS3DK_SOURCE" -maxdepth 3 -type f | head -n 25 || true
+          echo "=== FORMATO YAML (nidgen extract) ==="
+          nidgen extract "$PS3DK/ppu/lib/liblv2_stub.a" 2>&1 | head -n 30 || true
