@@ -50,22 +50,17 @@ jobs:
       - name: 4. Parchear main.cpp automaticamente
         run: |
           python3 - << 'PY'
-          import re
-
           with open("main.cpp", "r", encoding="utf-8") as f:
               src = f.read()
 
-          # 1) Agregar include de moduleexport.h despues de sys/prx.h
           if "#include <sys/moduleexport.h>" not in src:
               src = src.replace("#include <sys/prx.h>", "#include <sys/prx.h>\n#include <sys/moduleexport.h>", 1)
 
-          # 2) Renombrar module_start / module_stop para evitar el alias cycle de PS3DK
           src = src.replace("module_start(size_t args, void* argp)", "chara_module_start(size_t args, void* argp)")
           src = src.replace("module_stop(size_t args, void* argp)", "chara_module_stop(size_t args, void* argp)")
           src = src.replace("SYS_MODULE_START(module_start);", "SYS_MODULE_START(chara_module_start);")
           src = src.replace("SYS_MODULE_STOP(module_stop);", "SYS_MODULE_STOP(chara_module_stop);")
 
-          # 3) Reemplazar toda la seccion del hook por la version compatible con PS3DK
           start_marker = "typedef int (*cellGcmSetFlip_t)(void*);"
           end_marker = "/* ================================================================\n *  4. CONTROL"
 
@@ -156,8 +151,7 @@ jobs:
 
           with open("main.cpp", "w", encoding="utf-8") as f:
               f.write(src)
-
-          print("main.cpp parcheado correctamente")
+          print("main.cpp parcheado")
           PY
 
       - name: 5. Compilar main.cpp
@@ -171,13 +165,41 @@ jobs:
             -c main.cpp -o main.o 2>&1 | tee build_error.log || true
           echo "=== FIN COMPILACION ==="
 
-      - name: 6. Guardar logs y resultado
+      - name: 6. Diagnostico de enlazado y herramientas SPRX
+        run: |
+          export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
+          echo "=== LIBRERIAS STUB ==="
+          ls -la "$PS3DK/ppu/lib" | tee libs.log || true
+          echo "=== AYUDA make_sprx ==="
+          make_sprx --help 2>&1 | tee tools_help.log || true
+          echo "=== AYUDA prx-gen ==="
+          prx-gen --help 2>&1 | tee -a tools_help.log || true
+          echo "=== AYUDA fself ==="
+          fself --help 2>&1 | tee -a tools_help.log || true
+
+          echo "=== INTENTO DE ENLACE A ELF ==="
+          STUBS=$(ls "$PS3DK/ppu/lib"/lib*_stub.a 2>/dev/null | tr '\n' ' ')
+          ppu-g++ -O2 -nostartfiles \
+            -o CharaEdition.elf \
+            "$PS3DK/ppu/lib/lv2-prx-crt.o" \
+            main.o \
+            -L"$PS3DK/ppu/lib" \
+            -L"$PS3DEV/ppu/lib" \
+            -Wl,--start-group $STUBS -lm -lstdc++ -Wl,--end-group \
+            2>&1 | tee link_error.log || true
+          ls -la CharaEdition.elf 2>/dev/null || true
+
+      - name: 7. Guardar logs y resultado
         uses: actions/upload-artifact@v4
         with:
           name: resultado-compilacion
           path: |
             build_error.log
+            libs.log
+            tools_help.log
+            link_error.log
             *.o
             *.prx
             *.sprx
             *.elf
+          
