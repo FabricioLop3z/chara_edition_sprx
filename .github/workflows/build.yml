@@ -1,0 +1,41 @@
+name: Compilar Chara Edition
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: ps3dev/ps3dev:latest
+      options: --user root
+
+    steps:
+      - name: 1. Descargar codigo
+        uses: actions/checkout@v4
+
+      - name: 2. Verificar compilador PPU
+        run: |
+          export PATH=$PATH:/usr/local/ps3dev/bin:/opt/ps3dev/bin
+          which ppu-g++ || true
+          ppu-g++ --version 2>&1 | tee compilador.log || true
+
+      - name: 3. Intentar compilar main.cpp
+        run: |
+          export PATH=$PATH:/usr/local/ps3dev/bin:/opt/ps3dev/bin
+          echo "=== INICIO COMPILACION ==="
+          ppu-g++ -std=gnu++11 -O2 -Wall -c main.cpp -o main.o 2>&1 | tee build_error.log || true
+          echo "=== FIN COMPILACION ==="
+
+      - name: 4. Guardar logs y resultado
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultado-compilacion
+          path: |
+            compilador.log
+            build_error.log
+            *.o
+            *.sprx
+            *.elf
