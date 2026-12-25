@@ -47,11 +47,12 @@ jobs:
 
           touch local_include/cell/gcm/gcm_cg_func.h
 
-      - name: 4. Parchear main.cpp automaticamente
+      - name: 4. Parchear main.cpp automaticamente (version diagnostico)
         run: |
           python3 - << 'PY'
           with open("main.cpp", "r", encoding="utf-8") as f:
               src = f.read()
+          src = src.replace("\r\n", "\n")
 
           if "#include <sys/moduleexport.h>" not in src:
               src = src.replace("#include <sys/prx.h>", "#include <sys/prx.h>\n#include <sys/moduleexport.h>", 1)
@@ -117,8 +118,7 @@ jobs:
 
           static void draw_safe(void)
           {
-              if (g_menu.abierto)            draw_menu();
-              else if (hud_visible())        draw_hud();
+              /* DIAG: dibujo desactivado temporalmente */
           }
 
           static int32_t flip_hook(struct _gcmCtxData* ctx, uint8_t bufId)
@@ -152,9 +152,102 @@ jobs:
               b = src.index(end_marker)
               src = src[:a] + new_hook + src[b:]
 
+          old_read_pad = """static int read_pad(uint16_t* out)
+          {
+              CellPadData d;
+              memset(&d, 0, sizeof(d));
+              if (cellPadGetData(0, &d) != CELL_OK) return -1;
+              if (d.len < 4) return 0;
+              *out = (uint16_t)((d.button[2] & 0xFF) | ((d.button[3] & 0xFF) << 8));
+              return 1;
+          }"""
+
+          new_read_pad = """static int g_diag_last_r = -2;
+          static int g_diag_last_len = -1;
+          static int g_diag_last_port = -1;
+          static uint32_t g_diag_ticks = 0;
+          static bool g_diag_prev_menu = false;
+
+          static int read_pad(uint16_t* out)
+          {
+              CellPadData d;
+              int p, rc, first_rc = -999;
+              for (p = 0; p < 7; p++) {
+                  memset(&d, 0, sizeof(d));
+                  rc = cellPadGetData(p, &d);
+                  if (p == 0) first_rc = rc;
+                  if (rc == CELL_OK && d.len >= 4) {
+                      g_diag_last_port = p;
+                      g_diag_last_len = (int)d.len;
+                      *out = (uint16_t)((d.button[2] & 0xFF) | ((d.button[3] & 0xFF) << 8));
+                      g_diag_last_r = 1;
+                      return 1;
+                  }
+              }
+              g_diag_last_port = -1;
+              g_diag_last_len = 0;
+              g_diag_last_r = (first_rc == CELL_OK) ? 0 : -1;
+              return g_diag_last_r;
+          }"""
+
+          if old_read_pad in src:
+              src = src.replace(old_read_pad, new_read_pad, 1)
+
+          old_thread = """static void chara_thread(uint64_t arg)
+          {
+              (void)arg;
+              chara_boot();
+              while (g_running) {
+                  chara_frame();
+                  sys_timer_usleep(LOOP_US);
+              }
+              settings_save_if_dirty();
+              restore_all();
+              if (g_font_owned) { cellDbgFontExit(); g_font_owned = false; }
+              sys_ppu_thread_exit(0);
+          }"""
+
+          new_thread = """static void diag_write_log(void)
+          {
+              char lbuf[320];
+              snprintf(lbuf, sizeof(lbuf),
+                  "tick=%u\\ncfg_found=%d keys_ok=%d keys_bad=%d\\n"
+                  "pad_r=%d pad_port=%d pad_len=%d btns=0x%04X\\n"
+                  "game_alive=%d menu=%d hook_ok=%d\\n",
+                  (unsigned)g_diag_ticks,
+                  g_cfg.found, g_cfg.keys_ok, g_cfg.keys_bad,
+                  g_diag_last_r, g_diag_last_port, g_diag_last_len, (unsigned)g_btns,
+                  (int)g_game_alive, (int)g_menu.abierto, (int)g_hook_ok);
+              fs_write(CHARA_DIR "log.txt", lbuf, (int)strlen(lbuf));
+          }
+
+          static void chara_thread(uint64_t arg)
+          {
+              (void)arg;
+              chara_boot();
+              diag_write_log();
+              while (g_running) {
+                  chara_frame();
+                  g_diag_ticks++;
+                  if (g_diag_ticks == 1 || (g_diag_ticks % 30) == 0 ||
+                      g_menu.abierto != g_diag_prev_menu) {
+                      g_diag_prev_menu = g_menu.abierto;
+                      diag_write_log();
+                  }
+                  sys_timer_usleep(LOOP_US);
+              }
+              settings_save_if_dirty();
+              restore_all();
+              if (g_font_owned) { cellDbgFontExit(); g_font_owned = false; }
+              sys_ppu_thread_exit(0);
+          }"""
+
+          if old_thread in src:
+              src = src.replace(old_thread, new_thread, 1)
+
           with open("main.cpp", "w", encoding="utf-8") as f:
               f.write(src)
-          print("main.cpp parcheado")
+          print("main.cpp parcheado para diagnostico")
           PY
 
       - name: 5. Compilar main.cpp y alias reales de hilos
