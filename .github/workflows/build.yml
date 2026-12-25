@@ -61,6 +61,9 @@ jobs:
           src = src.replace("SYS_MODULE_START(module_start);", "SYS_MODULE_START(chara_module_start);")
           src = src.replace("SYS_MODULE_STOP(module_stop);", "SYS_MODULE_STOP(chara_module_stop);")
 
+          if "__errno(void)" not in src:
+              src += '\nextern "C" int *__errno(void) { static int e = 0; return &e; }\n'
+
           start_marker = "typedef int (*cellGcmSetFlip_t)(void*);"
           end_marker = "/* ================================================================\n *  4. CONTROL"
 
@@ -165,7 +168,7 @@ jobs:
             -c main.cpp -o main.o 2>&1 | tee build_error.log || true
           echo "=== FIN COMPILACION ==="
 
-      - name: 6. Enlazar ELF y generar SPRX
+      - name: 6. Diagnostico corto y enlazado
         run: |
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
           mkdir -p local_lib
@@ -177,7 +180,6 @@ jobs:
           ln -sf "$PS3DK/ppu/lib/libstdc_stub.a" local_lib/libstdc.a
 
           STUBS=$(ls "$PS3DK/ppu/lib"/lib*_stub.a | tr '\n' ' ')
-          echo "=== LINK ELF ==="
           ppu-g++ -O2 -nostartfiles -Wl,-q \
             -T "$PS3DK/ppu/lib/lv2-prx.ld" \
             -o CharaEdition.elf \
@@ -188,25 +190,12 @@ jobs:
             -L"$PS3DEV/ppu/lib" \
             -Wl,--start-group $STUBS -lm -lstdc++ -Wl,--end-group \
             2>&1 | tee link_error.log || true
-          ls -la CharaEdition.elf 2>/dev/null || true
 
-          echo "=== PRX-GEN BUILD ==="
-          prx-gen build CharaEdition.elf -o CharaEdition.prx 2>&1 | tee -a link_error.log || true
-          ls -la CharaEdition.prx 2>/dev/null || true
+          echo "=== ERROR DE ENLACE (20 lineas) ==="
+          grep -E "undefined reference|error:" link_error.log | head -n 15 || true
 
-          echo "=== MAKE_SPRX ==="
-          make_sprx CharaEdition.prx CharaEdition.sprx 2>&1 | tee -a link_error.log || true
-          ls -la CharaEdition.sprx 2>/dev/null || true
+          echo "=== SIMBOLOS DE HILOS EN LV2 ==="
+          nm -g "$PS3DK/ppu/lib/liblv2_stub.a" 2>/dev/null | grep -i -E "ppu_thread|thread_exit|thread_create" | head -n 10 || true
 
-      - name: 7. Guardar logs y resultado
-        uses: actions/upload-artifact@v4
-        with:
-          name: resultado-compilacion
-          path: |
-            build_error.log
-            link_error.log
-            *.o
-            *.prx
-            *.sprx
-            *.elf
-            *.self
+          echo "=== NIDGEN AYUDA ==="
+          nidgen --help 2>&1 | head -n 10 || true
