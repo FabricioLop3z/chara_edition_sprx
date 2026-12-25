@@ -179,14 +179,105 @@ jobs:
           EOF
           ppu-gcc -c thread_alias.S -o thread_alias.o
 
-      - name: 6. Ver formato YAML y probar nidgen stub
+      - name: 6. Generar stubs de cellGcmSys, cellPad y cellDbgFont
         run: |
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
-          echo "=== cellFs.yaml ==="
-          head -n 35 "$PS3DK_SOURCE/tools/nidgen/nids/cellFs.yaml" || true
+          mkdir -p stubs
 
-          echo "=== salida de nidgen stub ==="
-          nidgen stub --input "$PS3DK_SOURCE/tools/nidgen/nids/cellFs.yaml" 2>&1 | head -n 45 || true
+          cat > stubs/sys_gcm.yaml << 'EOF'
+          library: cellGcmSys
+          version: 1
+          module: sys_gcm
+          exports:
+            - name: cellGcmSetFlip
+              nid: '0xdc09357e'
+              signature: |
+                int32_t cellGcmSetFlip(void *context, uint8_t id);
+          EOF
 
-          echo "=== sys_lv2.yaml ==="
-          head -n 25 "$PS3DK_SOURCE/tools/nidgen/nids/sys_lv2.yaml" || true
+          cat > stubs/io.yaml << 'EOF'
+          library: cellPad
+          version: 1
+          module: io
+          exports:
+            - name: cellPadGetData
+              nid: '0x8b72cda1'
+              signature: |
+                int cellPadGetData(int port, void *data);
+          EOF
+
+          cat > stubs/dbgfont.yaml << 'EOF'
+          library: cellDbgFont
+          version: 1
+          module: dbgfont
+          exports:
+            - name: cellDbgFontInit
+              nid: '0x192b211d'
+              signature: |
+                int cellDbgFontInit(const void *cfg);
+            - name: cellDbgFontExit
+              nid: '0x8067e544'
+              signature: |
+                void cellDbgFontExit(void);
+            - name: cellDbgFontPrintf
+              nid: '0x44b9c6bc'
+              signature: |
+                int cellDbgFontPrintf(float x, float y, float scale, uint32_t color, const char *fmt, ...);
+            - name: cellDbgFontDraw
+              nid: '0xace5fd7e'
+              signature: |
+                void cellDbgFontDraw(void);
+          EOF
+
+          for y in sys_gcm io dbgfont; do
+            echo "Generando stub para $y..."
+            nidgen stub --input "stubs/$y.yaml" -o "stubs/$y.S" || true
+            ppu-gcc -c "stubs/$y.S" -o "stubs/$y.o" || true
+          done
+
+          ls -la stubs/
+
+      - name: 7. Enlazar ELF y generar SPRX
+        run: |
+          export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
+          mkdir -p local_lib
+          ln -sf "$PS3DK/ppu/lib/liblv2_stub.a" local_lib/liblv2.a
+          ln -sf "$PS3DK/ppu/lib/liblv2_stub.a" local_lib/librt.a
+          ln -sf "$PS3DK/ppu/lib/libfs_stub.a"  local_lib/libfs.a
+          ln -sf "$PS3DK/ppu/lib/libc_stub.a"   local_lib/libc.a
+          ln -sf "$PS3DK/ppu/lib/libnet_stub.a" local_lib/libnet.a
+          ln -sf "$PS3DK/ppu/lib/libstdc_stub.a" local_lib/libstdc.a
+
+          STUBS=$(ls "$PS3DK/ppu/lib"/lib*_stub.a | tr '\n' ' ')
+          echo "=== LINK ELF ==="
+          ppu-g++ -O2 -nostartfiles -Wl,-q \
+            -T "$PS3DK/ppu/lib/lv2-prx.ld" \
+            -o CharaEdition.elf \
+            "$PS3DK/ppu/lib/lv2-prx-crt.o" \
+            main.o thread_alias.o stubs/sys_gcm.o stubs/io.o stubs/dbgfont.o \
+            -Llocal_lib \
+            -L"$PS3DK/ppu/lib" \
+            -L"$PS3DEV/ppu/lib" \
+            -Wl,--start-group $STUBS -lm -lstdc++ -Wl,--end-group \
+            2>&1 | tee link_error.log || true
+          ls -la CharaEdition.elf 2>/dev/null || true
+
+          echo "=== PRX-GEN BUILD ==="
+          prx-gen build CharaEdition.elf -o CharaEdition.prx 2>&1 | tee -a link_error.log || true
+          ls -la CharaEdition.prx 2>/dev/null || true
+
+          echo "=== MAKE_SPRX ==="
+          make_sprx CharaEdition.prx CharaEdition.sprx 2>&1 | tee -a link_error.log || true
+          ls -la CharaEdition.sprx 2>/dev/null || true
+
+      - name: 8. Guardar artefactos
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultado-compilacion
+          path: |
+            build_error.log
+            link_error.log
+            *.o
+            *.prx
+            *.sprx
+            *.elf
