@@ -9,7 +9,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     container:
-      image: ps3dev/ps3dev:latest
+      image: ghcr.io/02900/ps3-toolchain-tiny3d:latest
       options: --user root
 
     steps:
@@ -18,13 +18,15 @@ jobs:
 
       - name: 2. Verificar compilador PPU
         run: |
-          export PATH=$PATH:/usr/local/ps3dev/bin:/opt/ps3dev/bin
-          which ppu-g++ || true
-          ppu-g++ --version 2>&1 | tee compilador.log || true
+          source /etc/profile.d/ps3dev.sh || true
+          export PATH=$PATH:/usr/local/ps3dev/bin
+          which ppu-gcc || true
+          ppu-gcc --version 2>&1 | tee compilador.log || true
 
       - name: 3. Intentar compilar main.cpp
         run: |
-          export PATH=$PATH:/usr/local/ps3dev/bin:/opt/ps3dev/bin
+          source /etc/profile.d/ps3dev.sh || true
+          export PATH=$PATH:/usr/local/ps3dev/bin
           echo "=== INICIO COMPILACION ==="
           ppu-g++ -std=gnu++11 -O2 -Wall -c main.cpp -o main.o 2>&1 | tee build_error.log || true
           echo "=== FIN COMPILACION ==="
