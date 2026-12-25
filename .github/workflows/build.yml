@@ -179,14 +179,14 @@ jobs:
           EOF
           ppu-gcc -c thread_alias.S -o thread_alias.o
 
-      - name: 6. Formato YAML de nidgen
+      - name: 6. Ver formato YAML y probar nidgen stub
         run: |
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
-          echo "=== EXTRACT LV2 (primeras 30 lineas) ==="
-          nidgen extract --input "$PS3DK/ppu/lib/liblv2_stub.a" 2>&1 | head -n 30 || true
+          echo "=== cellFs.yaml ==="
+          head -n 35 "$PS3DK_SOURCE/tools/nidgen/nids/cellFs.yaml" || true
 
-          echo "=== YAMLS DE EJEMPLO EN EL SDK ==="
-          find "$PS3DK" "$PS3DK_SOURCE" -type f \( -name "*.yaml" -o -name "*.yml" \) 2>/dev/null | head -n 15 || true
+          echo "=== salida de nidgen stub ==="
+          nidgen stub --input "$PS3DK_SOURCE/tools/nidgen/nids/cellFs.yaml" 2>&1 | head -n 45 || true
 
-          echo "=== AYUDA EXTRACT ==="
-          nidgen extract --help 2>&1 | head -n 15 || true
+          echo "=== sys_lv2.yaml ==="
+          head -n 25 "$PS3DK_SOURCE/tools/nidgen/nids/sys_lv2.yaml" || true
