@@ -165,21 +165,19 @@ jobs:
             -c main.cpp -o main.o 2>&1 | tee build_error.log || true
           echo "=== FIN COMPILACION ==="
 
-      - name: 6. Diagnostico de enlazado y herramientas SPRX
+      - name: 6. Enlazar a ELF y probar prx-gen
         run: |
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
-          echo "=== LIBRERIAS STUB ==="
-          ls -la "$PS3DK/ppu/lib" | tee libs.log || true
-          echo "=== AYUDA make_sprx ==="
-          make_sprx --help 2>&1 | tee tools_help.log || true
-          echo "=== AYUDA prx-gen ==="
-          prx-gen --help 2>&1 | tee -a tools_help.log || true
-          echo "=== AYUDA fself ==="
-          fself --help 2>&1 | tee -a tools_help.log || true
+          echo "=== CAT specs ==="
+          cat "$PS3DK/ppu/lib/lv2-prx.specs" | tee specs.log || true
+          echo "=== prx-gen build --help ==="
+          prx-gen build --help 2>&1 | tee -a specs.log || true
 
-          echo "=== INTENTO DE ENLACE A ELF ==="
-          STUBS=$(ls "$PS3DK/ppu/lib"/lib*_stub.a 2>/dev/null | tr '\n' ' ')
-          ppu-g++ -O2 -nostartfiles \
+          ln -sf "$PS3DK/ppu/lib/lv2-prx.ld" lv2.ld
+          STUBS=$(ls "$PS3DK/ppu/lib"/lib*_stub.a | tr '\n' ' ')
+          echo "=== LINK ELF (-Wl,-q) ==="
+          ppu-g++ -O2 -nostartfiles -Wl,-q \
+            -T "$PS3DK/ppu/lib/lv2-prx.ld" \
             -o CharaEdition.elf \
             "$PS3DK/ppu/lib/lv2-prx-crt.o" \
             main.o \
@@ -189,17 +187,20 @@ jobs:
             2>&1 | tee link_error.log || true
           ls -la CharaEdition.elf 2>/dev/null || true
 
+          echo "=== PRX-GEN BUILD ==="
+          prx-gen build CharaEdition.elf CharaEdition.prx 2>&1 | tee -a link_error.log || true
+          ls -la CharaEdition.prx 2>/dev/null || true
+
       - name: 7. Guardar logs y resultado
         uses: actions/upload-artifact@v4
         with:
           name: resultado-compilacion
           path: |
             build_error.log
-            libs.log
-            tools_help.log
+            specs.log
             link_error.log
             *.o
             *.prx
             *.sprx
             *.elf
-          
+            *.self
