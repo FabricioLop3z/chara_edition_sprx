@@ -59,7 +59,13 @@ jobs:
           if "#include <sys/moduleexport.h>" not in src:
               src = src.replace("#include <sys/prx.h>", "#include <sys/prx.h>\n#include <sys/moduleexport.h>", 1)
 
-          # 2) Reemplazar toda la seccion del hook por la version compatible con PS3DK
+          # 2) Renombrar module_start / module_stop para evitar el alias cycle de PS3DK
+          src = src.replace("module_start(size_t args, void* argp)", "chara_module_start(size_t args, void* argp)")
+          src = src.replace("module_stop(size_t args, void* argp)", "chara_module_stop(size_t args, void* argp)")
+          src = src.replace("SYS_MODULE_START(module_start);", "SYS_MODULE_START(chara_module_start);")
+          src = src.replace("SYS_MODULE_STOP(module_stop);", "SYS_MODULE_STOP(chara_module_stop);")
+
+          # 3) Reemplazar toda la seccion del hook por la version compatible con PS3DK
           start_marker = "typedef int (*cellGcmSetFlip_t)(void*);"
           end_marker = "/* ================================================================\n *  4. CONTROL"
 
