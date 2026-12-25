@@ -165,22 +165,25 @@ jobs:
             -c main.cpp -o main.o 2>&1 | tee build_error.log || true
           echo "=== FIN COMPILACION ==="
 
-      - name: 6. Enlazar a ELF y probar prx-gen
+      - name: 6. Enlazar ELF y generar SPRX
         run: |
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
-          echo "=== CAT specs ==="
-          cat "$PS3DK/ppu/lib/lv2-prx.specs" | tee specs.log || true
-          echo "=== prx-gen build --help ==="
-          prx-gen build --help 2>&1 | tee -a specs.log || true
+          mkdir -p local_lib
+          ln -sf "$PS3DK/ppu/lib/liblv2_stub.a" local_lib/liblv2.a
+          ln -sf "$PS3DK/ppu/lib/liblv2_stub.a" local_lib/librt.a
+          ln -sf "$PS3DK/ppu/lib/libfs_stub.a"  local_lib/libfs.a
+          ln -sf "$PS3DK/ppu/lib/libc_stub.a"   local_lib/libc.a
+          ln -sf "$PS3DK/ppu/lib/libnet_stub.a" local_lib/libnet.a
+          ln -sf "$PS3DK/ppu/lib/libstdc_stub.a" local_lib/libstdc.a
 
-          ln -sf "$PS3DK/ppu/lib/lv2-prx.ld" lv2.ld
           STUBS=$(ls "$PS3DK/ppu/lib"/lib*_stub.a | tr '\n' ' ')
-          echo "=== LINK ELF (-Wl,-q) ==="
+          echo "=== LINK ELF ==="
           ppu-g++ -O2 -nostartfiles -Wl,-q \
             -T "$PS3DK/ppu/lib/lv2-prx.ld" \
             -o CharaEdition.elf \
             "$PS3DK/ppu/lib/lv2-prx-crt.o" \
             main.o \
+            -Llocal_lib \
             -L"$PS3DK/ppu/lib" \
             -L"$PS3DEV/ppu/lib" \
             -Wl,--start-group $STUBS -lm -lstdc++ -Wl,--end-group \
@@ -188,8 +191,12 @@ jobs:
           ls -la CharaEdition.elf 2>/dev/null || true
 
           echo "=== PRX-GEN BUILD ==="
-          prx-gen build CharaEdition.elf CharaEdition.prx 2>&1 | tee -a link_error.log || true
+          prx-gen build CharaEdition.elf -o CharaEdition.prx 2>&1 | tee -a link_error.log || true
           ls -la CharaEdition.prx 2>/dev/null || true
+
+          echo "=== MAKE_SPRX ==="
+          make_sprx CharaEdition.prx CharaEdition.sprx 2>&1 | tee -a link_error.log || true
+          ls -la CharaEdition.sprx 2>/dev/null || true
 
       - name: 7. Guardar logs y resultado
         uses: actions/upload-artifact@v4
@@ -197,7 +204,6 @@ jobs:
           name: resultado-compilacion
           path: |
             build_error.log
-            specs.log
             link_error.log
             *.o
             *.prx
