@@ -179,31 +179,14 @@ jobs:
           EOF
           ppu-gcc -c thread_alias.S -o thread_alias.o
 
-      - name: 6. Enlace y formato YAML de nidgen
+      - name: 6. Formato YAML de nidgen
         run: |
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
-          mkdir -p local_lib
-          ln -sf "$PS3DK/ppu/lib/liblv2_stub.a" local_lib/liblv2.a
-          ln -sf "$PS3DK/ppu/lib/liblv2_stub.a" local_lib/librt.a
-          ln -sf "$PS3DK/ppu/lib/libfs_stub.a"  local_lib/libfs.a
-          ln -sf "$PS3DK/ppu/lib/libc_stub.a"   local_lib/libc.a
-          ln -sf "$PS3DK/ppu/lib/libnet_stub.a" local_lib/libnet.a
-          ln -sf "$PS3DK/ppu/lib/libstdc_stub.a" local_lib/libstdc.a
+          echo "=== EXTRACT LV2 (primeras 30 lineas) ==="
+          nidgen extract --input "$PS3DK/ppu/lib/liblv2_stub.a" 2>&1 | head -n 30 || true
 
-          STUBS=$(ls "$PS3DK/ppu/lib"/lib*_stub.a | tr '\n' ' ')
-          ppu-g++ -O2 -nostartfiles -Wl,-q \
-            -T "$PS3DK/ppu/lib/lv2-prx.ld" \
-            -o CharaEdition.elf \
-            "$PS3DK/ppu/lib/lv2-prx-crt.o" \
-            main.o thread_alias.o \
-            -Llocal_lib \
-            -L"$PS3DK/ppu/lib" \
-            -L"$PS3DEV/ppu/lib" \
-            -Wl,--start-group $STUBS -lm -lstdc++ -Wl,--end-group \
-            2>&1 | tee link_error.log || true
+          echo "=== YAMLS DE EJEMPLO EN EL SDK ==="
+          find "$PS3DK" "$PS3DK_SOURCE" -type f \( -name "*.yaml" -o -name "*.yml" \) 2>/dev/null | head -n 15 || true
 
-          echo "=== FALTANTES UNICOS ==="
-          grep -o "undefined reference to \`[^']*'" link_error.log | sort -u || true
-
-          echo "=== FORMATO YAML (nidgen extract) ==="
-          nidgen extract "$PS3DK/ppu/lib/liblv2_stub.a" 2>&1 | head -n 30 || true
+          echo "=== AYUDA EXTRACT ==="
+          nidgen extract --help 2>&1 | head -n 15 || true
