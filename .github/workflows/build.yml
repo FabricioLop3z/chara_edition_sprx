@@ -7,28 +7,18 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/02900/ps3-toolchain-tiny3d:latest
-      options: --user root
-
+    runs-on: ubuntu-26.04
     steps:
       - name: 1. Descargar codigo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
-      - name: 2. Verificar compilador PPU
-        run: |
-          source /etc/profile.d/ps3dev.sh || true
-          export PATH=$PATH:/usr/local/ps3dev/bin
-          which ppu-gcc || true
-          ppu-gcc --version 2>&1 | tee compilador.log || true
+      - name: 2. Instalar PS3DK (incluye <sys/prx.h>)
+        uses: BenjiThatFoxGuy/setup-ps3dk@main
 
-      - name: 3. Intentar compilar main.cpp
+      - name: 3. Compilar main.cpp
         run: |
-          source /etc/profile.d/ps3dev.sh || true
-          export PATH=$PATH:/usr/local/ps3dev/bin
           echo "=== INICIO COMPILACION ==="
-          ppu-g++ -std=gnu++11 -O2 -Wall -c main.cpp -o main.o 2>&1 | tee build_error.log || true
+          make 2>&1 | tee build_error.log || true
           echo "=== FIN COMPILACION ==="
 
       - name: 4. Guardar logs y resultado
@@ -36,8 +26,8 @@ jobs:
         with:
           name: resultado-compilacion
           path: |
-            compilador.log
             build_error.log
             *.o
+            *.prx
             *.sprx
             *.elf
