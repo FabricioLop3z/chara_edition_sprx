@@ -12,13 +12,16 @@ jobs:
       - name: 1. Descargar codigo
         uses: actions/checkout@v6
 
-      - name: 2. Instalar PS3DK (incluye <sys/prx.h>)
+      - name: 2. Instalar PS3DK
         uses: BenjiThatFoxGuy/setup-ps3dk@main
 
       - name: 3. Compilar main.cpp
         run: |
+          export PATH="$PS3DK/bin:$PATH"
+          echo "PS3DK=$PS3DK"
+          which ppu-g++ || find / -name ppu-g++ 2>/dev/null | head -n 5
           echo "=== INICIO COMPILACION ==="
-          make 2>&1 | tee build_error.log || true
+          ppu-g++ -std=gnu++11 -O2 -Wall -c main.cpp -o main.o 2>&1 | tee build_error.log || true
           echo "=== FIN COMPILACION ==="
 
       - name: 4. Guardar logs y resultado
