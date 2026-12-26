@@ -391,7 +391,7 @@ jobs:
           ls -la CharaEdition.prx 2>/dev/null || true
 
           echo "=== MAKE_SPRX ==="
-          make_sprx --pad CharaEdition.prx CharaEdition.sprx 2>&1 | tee -a link_error.log || true
+          make_sprx CharaEdition.prx CharaEdition.sprx 2>&1 | tee -a link_error.log || true
           ls -la CharaEdition.sprx 2>/dev/null || true
 
       - name: 8. Guardar artefactos
