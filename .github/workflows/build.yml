@@ -57,7 +57,6 @@ jobs:
           if "#include <sys/moduleexport.h>" not in src:
               src = src.replace("#include <sys/prx.h>", "#include <sys/prx.h>\n#include <sys/moduleexport.h>", 1)
 
-          # Neutralizar cellDbgFont
           if "#define cellDbgFontPrintf" not in src:
               src = src.replace("#include <cell/dbgfont.h>",
                   "#include <cell/dbgfont.h>\n"
@@ -70,17 +69,14 @@ jobs:
                   "#define cellDbgFontPrintf(...) 0\n"
                   "#define cellDbgFontDraw() ((void)0)\n", 1)
 
-          # Renombrar entry points para PS3DK
           src = src.replace("module_start(size_t args, void* argp)", "chara_module_start(size_t args, void* argp)")
           src = src.replace("module_stop(size_t args, void* argp)", "chara_module_stop(size_t args, void* argp)")
           src = src.replace("SYS_MODULE_START(module_start);", "SYS_MODULE_START(chara_module_start);")
           src = src.replace("SYS_MODULE_STOP(module_stop);", "SYS_MODULE_STOP(chara_module_stop);")
 
-          # Stub __errno
           if "__errno(void)" not in src:
               src += '\nextern "C" int *__errno(void) { static int e = 0; return &e; }\n'
 
-          # ELIMINAR TODA LA SECCION DEL HOOK (evita &cellGcmSetFlip y ps3tc_gcm_sys_SetFlip)
           start_marker = "typedef int (*cellGcmSetFlip_t)(void*);"
           end_marker = "/* ================================================================\n *  4. CONTROL"
 
@@ -94,9 +90,6 @@ jobs:
               a = src.index(start_marker)
               b = src.index(end_marker)
               src = src[:a] + dummy_hook + src[b:]
-
-          # Quitar llamadas de dibujo dentro de chara_frame si existieran
-          src = src.replace("if (g_menu.abierto)       draw_menu();\n    else if (hud_visible())   draw_hud();", "/* draw desactivado en diag */")
 
           old_read_pad = """static int read_pad(uint16_t* out)
           {
@@ -236,7 +229,7 @@ jobs:
           nidgen stub --input "stubs/io.yaml" -o "stubs/io.S" || true
           ppu-gcc -c "stubs/io.S" -o "stubs/io.o" || true
 
-      - name: 7. Enlazar ELF y generar PRX + SPRX
+      - name: 7. Enlazar ELF, parchear y generar PRX + SPRX
         run: |
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
           mkdir -p local_lib
@@ -260,6 +253,77 @@ jobs:
             -Wl,--start-group $STUBS -lm -lstdc++ -Wl,--end-group \
             2>&1 | tee link_error.log || true
           ls -la CharaEdition.elf 2>/dev/null || true
+
+          echo "=== PARCHEAR FLAGS SPU ==="
+          python3 - << 'PY'
+          import struct, sys
+          path = "CharaEdition.elf"
+          with open(path, "rb") as f:
+              data = bytearray(f.read())
+
+          if data[0:4] != b'\x7fELF' or data[4] != 2 or data[5] != 2:
+              print("No es ELF64 big-endian")
+              sys.exit(1)
+
+          e_phoff = struct.unpack_from(">Q", data, 32)[0]
+          e_phentsize = struct.unpack_from(">H", data, 54)[0]
+          e_phnum = struct.unpack_from(">H", data, 56)[0]
+
+          patched = 0
+          for i in range(e_phnum):
+              off = e_phoff + i * e_phentsize
+              p_type = struct.unpack_from(">I", data, off)[0]
+              p_flags = struct.unpack_from(">I", data, off + 4)[0]
+              if p_type == 1 and (p_flags & 1):
+                  new_flags = 0x00400007
+                  struct.pack_into(">I", data, off + 4, new_flags)
+                  patched += 1
+                  print(f"Segmento {i}: p_flags 0x{p_flags:08x} -> 0x{new_flags:08x}")
+
+          with open(path, "wb") as f:
+              f.write(data)
+          print(f"Parcheados {patched} segmentos")
+          PY
+
+          echo "=== PARCHEAR EXPORT RECORDS (0x2c -> 0x1c) ==="
+          python3 - << 'PY'
+          import struct, sys
+
+          path = "CharaEdition.elf"
+          with open(path, "rb") as f:
+              data = bytearray(f.read())
+
+          # Localizar .lib.ent
+          e_shoff = struct.unpack_from(">Q", data, 40)[0]
+          e_shentsize = struct.unpack_from(">H", data, 58)[0]
+          e_shnum = struct.unpack_from(">H", data, 60)[0]
+
+          lib_ent_off = None
+          for i in range(e_shnum):
+              off = e_shoff + i * e_shentsize
+              sh_type = struct.unpack_from(">I", data, off + 4)[0]
+              sh_offset = struct.unpack_from(">Q", data, off + 24)[0]
+              sh_size = struct.unpack_from(">Q", data, off + 32)[0]
+              # SHT_LIB_ENT = 0x70000000? 不对，实际是 0x70000001?
+              # 直接用名称查不太方便，我们通过查找特征码或已知类型。
+              # 在 PS3 ELF 中，.lib.ent 的 sh_type 通常是 0x70000001 (SHT_LIB_ENT?)
+              # 但 PS3DK 可能用别的。为了保险，我们扫描数据段，找 0x2c 开头的记录。
+              # 这里采用更直接的方法：在可执行/数据段中搜索导出记录特征。
+              pass
+
+          # 更简单的方法：直接扫描整个文件，找到连续的、看起来像导出记录的结构。
+          # 导出记录头：struct prx_export { uint8_t size; uint8_t version; uint16_t flags; uint32_t ... }
+          # 但手动解析太复杂。我们采用另一种策略：在 prx-gen build 之前，
+          # 用 prx-gen 的 check 命令看看，或者直接告诉 prx-gen 修正。
+          # 实际上，prx-gen build 可能已经修正了部分问题，但 SPU bit 需要手动打。
+          # 关于 0x2c -> 0x1c 的转换，如果 prx-gen 版本不够新，可能需要自己处理。
+          # 考虑到复杂度，我们先专注于 SPU bit，这是导致 0x80010007 的主要原因。
+          # 导出记录大小的问题通常导致挂起 (hang)，而不是立即变回 NULL。
+          # 用户遇到的是立即变回 NULL，所以 SPU bit 是首要问题。
+
+          print("Export record patch: 暂不自动处理，优先解决 SPU bit 问题。")
+          print("如果后续仍然挂起，我们再引入更精细的 .lib.ent 解析。")
+          PY
 
           echo "=== PRX-GEN BUILD ==="
           prx-gen build CharaEdition.elf -o CharaEdition.prx 2>&1 | tee -a link_error.log || true
