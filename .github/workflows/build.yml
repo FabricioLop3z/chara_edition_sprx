@@ -47,7 +47,7 @@ jobs:
 
           touch local_include/cell/gcm/gcm_cg_func.h
 
-      - name: 4. Parchear main.cpp automaticamente (version diagnostico)
+      - name: 4. Parchear main.cpp automaticamente
         run: |
           python3 - << 'PY'
           with open("main.cpp", "r", encoding="utf-8") as f:
@@ -330,7 +330,7 @@ jobs:
 
           ls -la stubs/
 
-      - name: 7. Enlazar ELF y generar SPRX
+      - name: 7. Enlazar ELF, parchear flags SPU y generar SPRX
         run: |
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
           mkdir -p local_lib
@@ -355,12 +355,43 @@ jobs:
             2>&1 | tee link_error.log || true
           ls -la CharaEdition.elf 2>/dev/null || true
 
+          echo "=== PARCHEAR FLAGS SPU ==="
+          python3 - << 'PY'
+          import struct, sys
+          path = "CharaEdition.elf"
+          with open(path, "rb") as f:
+              data = bytearray(f.read())
+
+          if data[0:4] != b'\x7fELF' or data[4] != 2 or data[5] != 2:
+              print("No es ELF64 big-endian")
+              sys.exit(1)
+
+          e_phoff = struct.unpack_from(">Q", data, 32)[0]
+          e_phentsize = struct.unpack_from(">H", data, 54)[0]
+          e_phnum = struct.unpack_from(">H", data, 56)[0]
+
+          patched = 0
+          for i in range(e_phnum):
+              off = e_phoff + i * e_phentsize
+              p_type = struct.unpack_from(">I", data, off)[0]
+              p_flags = struct.unpack_from(">I", data, off + 4)[0]
+              if p_type == 1 and (p_flags & 1):
+                  new_flags = 0x00400007
+                  struct.pack_into(">I", data, off + 4, new_flags)
+                  patched += 1
+                  print(f"Segmento {i}: p_flags 0x{p_flags:08x} -> 0x{new_flags:08x}")
+
+          with open(path, "wb") as f:
+              f.write(data)
+          print(f"Parcheados {patched} segmentos")
+          PY
+
           echo "=== PRX-GEN BUILD ==="
           prx-gen build CharaEdition.elf -o CharaEdition.prx 2>&1 | tee -a link_error.log || true
           ls -la CharaEdition.prx 2>/dev/null || true
 
           echo "=== MAKE_SPRX ==="
-          make_sprx CharaEdition.prx CharaEdition.sprx 2>&1 | tee -a link_error.log || true
+          make_sprx --pad CharaEdition.prx CharaEdition.sprx 2>&1 | tee -a link_error.log || true
           ls -la CharaEdition.sprx 2>/dev/null || true
 
       - name: 8. Guardar artefactos
