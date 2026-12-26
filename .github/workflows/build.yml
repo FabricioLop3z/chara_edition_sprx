@@ -47,7 +47,7 @@ jobs:
 
           touch local_include/cell/gcm/gcm_cg_func.h
 
-      - name: 4. Parchear main.cpp automaticamente (diagnostico puro)
+      - name: 4. Parchear main.cpp (diagnostico puro)
         run: |
           python3 - << 'PY'
           with open("main.cpp", "r", encoding="utf-8") as f:
@@ -57,7 +57,7 @@ jobs:
           if "#include <sys/moduleexport.h>" not in src:
               src = src.replace("#include <sys/prx.h>", "#include <sys/prx.h>\n#include <sys/moduleexport.h>", 1)
 
-          # Neutralizar por completo cellDbgFont para no importar esa libreria
+          # Neutralizar cellDbgFont
           if "#define cellDbgFontPrintf" not in src:
               src = src.replace("#include <cell/dbgfont.h>",
                   "#include <cell/dbgfont.h>\n"
@@ -70,19 +70,33 @@ jobs:
                   "#define cellDbgFontPrintf(...) 0\n"
                   "#define cellDbgFontDraw() ((void)0)\n", 1)
 
+          # Renombrar entry points para PS3DK
           src = src.replace("module_start(size_t args, void* argp)", "chara_module_start(size_t args, void* argp)")
           src = src.replace("module_stop(size_t args, void* argp)", "chara_module_stop(size_t args, void* argp)")
           src = src.replace("SYS_MODULE_START(module_start);", "SYS_MODULE_START(chara_module_start);")
           src = src.replace("SYS_MODULE_STOP(module_stop);", "SYS_MODULE_STOP(chara_module_stop);")
 
+          # Stub __errno
           if "__errno(void)" not in src:
               src += '\nextern "C" int *__errno(void) { static int e = 0; return &e; }\n'
 
-          # Desactivar hook de cellGcmSetFlip en diagnostico (no importar cellGcmSys)
-          src = src.replace("static bool install_flip_hook(void)\n{\n    uint32_t target = (uint32_t)&ps3tc_gcm_sys_SetFlip;",
-                            "static bool install_flip_hook(void)\n{\n    return false;\n    uint32_t target = 0;")
-          src = src.replace("static int32_t flip_hook(struct _gcmCtxData* ctx, uint8_t bufId)\n{",
-                            "static int32_t flip_hook(struct _gcmCtxData* ctx, uint8_t bufId)\n{\n    return 0;")
+          # ELIMINAR TODA LA SECCION DEL HOOK (evita &cellGcmSetFlip y ps3tc_gcm_sys_SetFlip)
+          start_marker = "typedef int (*cellGcmSetFlip_t)(void*);"
+          end_marker = "/* ================================================================\n *  4. CONTROL"
+
+          dummy_hook = r'''static bool install_flip_hook(void) { return false; }
+          static void uninstall_flip_hook(void) {}
+          static void draw_safe(void) {}
+
+          '''
+
+          if start_marker in src and end_marker in src:
+              a = src.index(start_marker)
+              b = src.index(end_marker)
+              src = src[:a] + dummy_hook + src[b:]
+
+          # Quitar llamadas de dibujo dentro de chara_frame si existieran
+          src = src.replace("if (g_menu.abierto)       draw_menu();\n    else if (hud_visible())   draw_hud();", "/* draw desactivado en diag */")
 
           old_read_pad = """static int read_pad(uint16_t* out)
           {
@@ -145,12 +159,12 @@ jobs:
               snprintf(lbuf, sizeof(lbuf),
                   "tick=%u\\ncfg_found=%d keys_ok=%d keys_bad=%d\\n"
                   "pad_r=%d pad_port=%d pad_len=%d btns=0x%04X\\n"
-                  "game_alive=%d menu=%d hook_ok=%d\\n",
+                  "game_alive=%d menu=%d\\n",
                   (unsigned)g_diag_ticks,
                   g_cfg.found, g_cfg.keys_ok, g_cfg.keys_bad,
                   g_diag_last_r, g_diag_last_port, g_diag_last_len, (unsigned)g_btns,
-                  (int)g_game_alive, (int)g_menu.abierto, (int)g_hook_ok);
-              fs_write(CHARA_DIR "log.txt", lbuf, (int)strlen(lbuf));
+                  (int)g_game_alive, (int)g_menu.abierto);
+              fs_write("/dev_hdd0/tmp/CharaEdition_log.txt", lbuf, (int)strlen(lbuf));
           }
 
           static void chara_thread(uint64_t arg)
