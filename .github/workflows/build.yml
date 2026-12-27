@@ -240,8 +240,9 @@ jobs:
           for f in "$PS3DK/ppu/lib"/lib*_stub.a; do
             [ -e "$f" ] || continue
             base=$(basename "$f" _stub.a)
-            ln -sf "$f" "local_lib/lib$base.a"
+            ln -sf "$f" "local_lib/${base}.a"
           done
+          ar rcs local_lib/librt.a
           echo "=== Symlinks local_lib ==="
           ls -la local_lib
 
