@@ -12,7 +12,7 @@ jobs:
       - name: 1. Descargar codigo
         uses: actions/checkout@v6
 
-      - name: 2. Instalar PS3DK (v0.28.0 base)
+      - name: 2. Instalar PS3DK
         uses: BenjiThatFoxGuy/setup-ps3dk@main
 
       - name: 3. Crear puentes de headers faltantes
@@ -188,7 +188,7 @@ jobs:
           print("main.cpp parcheado para diagnostico puro")
           PY
 
-      - name: 5. Compilar main.cpp y alias reales de hilos
+      - name: 5. Compilar main.cpp y alias de hilos
         run: |
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
           echo "=== INICIO COMPILACION ==="
@@ -229,7 +229,7 @@ jobs:
           nidgen stub --input "stubs/io.yaml" -o "stubs/io.S" || true
           ppu-gcc -c "stubs/io.S" -o "stubs/io.o" || true
 
-      - name: 7. Enlazar ELF y generar PRX con prx-gen de v0.29.0
+      - name: 7. Enlazar, generar PRX, parchear flags y firmar SPRX
         run: |
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
           mkdir -p local_lib
@@ -254,19 +254,41 @@ jobs:
             2>&1 | tee link_error.log || true
           ls -la CharaEdition.elf 2>/dev/null || true
 
-          echo "=== DESCARGAR prx-gen DE v0.29.0 ==="
-          # Intentamos descargar el host-tools de v0.29.0 que incluye el prx-gen corregido
-          wget -q "https://github.com/FirebirdTA01/PS3DK/releases/download/v0.29.0/ps3dk-v0.29.0-linux-host-tools.tar.gz" -O prx-tools.tar.gz || true
-          if [ -f prx-tools.tar.gz ]; then
-            tar -xzf prx-tools.tar.gz
-            # Buscamos el binario prx-gen dentro de lo extraido
-            find . -name "prx-gen" -type f -exec cp {} /usr/local/bin/prx-gen \; || true
-            chmod +x /usr/local/bin/prx-gen || true
-          fi
-
-          echo "=== PRX-GEN BUILD (v0.29.0) ==="
+          echo "=== PRX-GEN BUILD ==="
           prx-gen build CharaEdition.elf -o CharaEdition.prx 2>&1 | tee -a link_error.log || true
           ls -la CharaEdition.prx 2>/dev/null || true
+
+          echo "=== PARCHEAR P_FLAGS (SPU BIT) ==="
+          python3 - << 'PY'
+          import struct, sys
+
+          path = "CharaEdition.prx"
+          with open(path, "rb") as f:
+              data = bytearray(f.read())
+
+          if data[0:4] != b'\x7fELF' or data[4] != 2 or data[5] != 2:
+              print("No es ELF64 big-endian")
+              sys.exit(1)
+
+          e_phoff = struct.unpack_from(">Q", data, 32)[0]
+          e_phentsize = struct.unpack_from(">H", data, 54)[0]
+          e_phnum = struct.unpack_from(">H", data, 56)[0]
+
+          patched = 0
+          for i in range(e_phnum):
+              off = e_phoff + i * e_phentsize
+              p_type = struct.unpack_from(">I", data, off)[0]
+              p_flags = struct.unpack_from(">I", data, off + 4)[0]
+              if p_type == 1:
+                  new_flags = 0x00400007 if (p_flags & 1) else 0x00600006
+                  struct.pack_into(">I", data, off + 4, new_flags)
+                  patched += 1
+                  print(f"Segmento {i}: p_flags 0x{p_flags:08x} -> 0x{new_flags:08x}")
+
+          with open(path, "wb") as f:
+              f.write(data)
+          print(f"Parcheados {patched} segmentos")
+          PY
 
           echo "=== MAKE_SPRX ==="
           make_sprx CharaEdition.prx CharaEdition.sprx 2>&1 | tee -a link_error.log || true
