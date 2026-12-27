@@ -190,13 +190,14 @@ jobs:
 
       - name: 5. Compilar main.cpp y alias de hilos
         run: |
+          set -o pipefail
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
           echo "=== INICIO COMPILACION ==="
           ppu-g++ -std=gnu++11 -O2 -Wall \
             -I"local_include" \
             -I"$PS3DK/ppu/include" \
             -I"$PS3DK/include" \
-            -c main.cpp -o main.o 2>&1 | tee build_error.log || true
+            -c main.cpp -o main.o 2>&1 | tee build_error.log
           echo "=== FIN COMPILACION ==="
 
           cat > thread_alias.S << 'EOF'
@@ -212,6 +213,7 @@ jobs:
 
       - name: 6. Generar stub de cellPad (sys_io)
         run: |
+          set -o pipefail
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
           mkdir -p stubs
 
@@ -221,26 +223,31 @@ jobs:
           module: sys_io
           exports:
             - name: cellPadGetData
-              nid: '0x8b72cda1'
+              nid: '0xBE5BE3BA'
               signature: |
                 int cellPadGetData(int port, void *data);
           EOF
 
-          nidgen stub --input "stubs/io.yaml" -o "stubs/io.S" || true
-          ppu-gcc -c "stubs/io.S" -o "stubs/io.o" || true
+          nidgen stub --input "stubs/io.yaml" -o "stubs/io.S"
+          ppu-gcc -c "stubs/io.S" -o "stubs/io.o"
 
       - name: 7. Enlazar, generar PRX, parchear flags y firmar SPRX
         run: |
+          set -o pipefail
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
+
           mkdir -p local_lib
-          ln -sf "$PS3DK/ppu/lib/liblv2_stub.a" local_lib/liblv2.a
-          ln -sf "$PS3DK/ppu/lib/liblv2_stub.a" local_lib/librt.a
-          ln -sf "$PS3DK/ppu/lib/libfs_stub.a"  local_lib/libfs.a
-          ln -sf "$PS3DK/ppu/lib/libc_stub.a"   local_lib/libc.a
-          ln -sf "$PS3DK/ppu/lib/libnet_stub.a" local_lib/libnet.a
-          ln -sf "$PS3DK/ppu/lib/libstdc_stub.a" local_lib/libstdc.a
+          for f in "$PS3DK/ppu/lib"/lib*_stub.a; do
+            [ -e "$f" ] || continue
+            base=$(basename "$f" _stub.a)
+            ln -sf "$f" "local_lib/lib$base.a"
+          done
+          echo "=== Symlinks local_lib ==="
+          ls -la local_lib
 
           STUBS=$(ls "$PS3DK/ppu/lib"/lib*_stub.a | tr '\n' ' ')
+          echo "STUBS encontrados: $STUBS"
+
           echo "=== LINK ELF ==="
           ppu-g++ -O2 -nostartfiles -Wl,-q \
             -T "$PS3DK/ppu/lib/lv2-prx.ld" \
@@ -250,13 +257,13 @@ jobs:
             -Llocal_lib \
             -L"$PS3DK/ppu/lib" \
             -L"$PS3DEV/ppu/lib" \
-            -Wl,--start-group $STUBS -lm -lstdc++ -Wl,--end-group \
-            2>&1 | tee link_error.log || true
-          ls -la CharaEdition.elf 2>/dev/null || true
+            -Wl,--start-group $STUBS -Wl,--end-group \
+            2>&1 | tee link_error.log
+          ls -la CharaEdition.elf
 
           echo "=== PRX-GEN BUILD ==="
-          prx-gen build CharaEdition.elf -o CharaEdition.prx 2>&1 | tee -a link_error.log || true
-          ls -la CharaEdition.prx 2>/dev/null || true
+          prx-gen build CharaEdition.elf -o CharaEdition.prx 2>&1 | tee -a link_error.log
+          ls -la CharaEdition.prx
 
           echo "=== PARCHEAR P_FLAGS (SPU BIT) ==="
           python3 - << 'PY'
@@ -291,10 +298,11 @@ jobs:
           PY
 
           echo "=== MAKE_SPRX ==="
-          make_sprx CharaEdition.prx CharaEdition.sprx 2>&1 | tee -a link_error.log || true
-          ls -la CharaEdition.sprx 2>/dev/null || true
+          make_sprx CharaEdition.prx CharaEdition.sprx 2>&1 | tee -a link_error.log
+          ls -la CharaEdition.sprx
 
       - name: 8. Guardar artefactos
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: resultado-compilacion
@@ -305,3 +313,4 @@ jobs:
             *.prx
             *.sprx
             *.elf
+          if-no-files-found: ignore
