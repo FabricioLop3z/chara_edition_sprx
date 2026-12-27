@@ -1,0 +1,60 @@
+name: Compilar SPRX Minimo
+
+on:
+  push:
+    branches: [ "minimal-test" ]  # Se ejecuta solo en esta rama
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: 1. Descargar codigo
+        uses: actions/checkout@v6
+
+      - name: 2. Instalar PS3DK
+        uses: BenjiThatFoxGuy/setup-ps3dk@main
+
+      - name: 3. Compilar main.cpp
+        run: |
+          set -o pipefail
+          export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
+          ppu-g++ -std=gnu++11 -O2 -Wall -I"$PS3DK/ppu/include" -I"$PS3DK/include" -c main.cpp -o main.o 2>&1 | tee build_error.log
+
+      - name: 4. Enlazar y generar SPRX
+        run: |
+          set -o pipefail
+          export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
+          mkdir -p local_lib
+          # Crear symlinks para las librerías stub necesarias
+          ln -sf "$PS3DK/ppu/lib/liblv2_stub.a" local_lib/liblv2.a
+          ln -sf "$PS3DK/ppu/lib/libc_stub.a" local_lib/libc.a
+          ar rcs local_lib/librt.a
+
+          STUBS=$(ls "$PS3DK/ppu/lib"/lib*_stub.a | tr '\n' ' ')
+          ppu-g++ -O2 -nostartfiles -Wl,-q \
+            -T "$PS3DK/ppu/lib/lv2-prx.ld" \
+            -o CharaTest.elf \
+            "$PS3DK/ppu/lib/lv2-prx-crt.o" \
+            main.o \
+            -Llocal_lib \
+            -L"$PS3DK/ppu/lib" \
+            -Wl,--start-group $STUBS -Wl,--end-group \
+            2>&1 | tee link_error.log
+
+          prx-gen build CharaTest.elf -o CharaTest.prx 2>&1 | tee -a link_error.log
+          make_sprx CharaTest.prx CharaTest.sprx 2>&1 | tee -a link_error.log
+          ls -la CharaTest.sprx
+
+      - name: 5. Guardar artefactos
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultado-minimal
+          path: |
+            build_error.log
+            link_error.log
+            *.elf
+            *.prx
+            *.sprx
+          if-no-files-found: ignore
