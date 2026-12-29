@@ -29,16 +29,10 @@ jobs:
           make CFLAGS="-O2 -Wall -Wno-deprecated-declarations" -j$(nproc)
           cd ..
 
-      - name: 5. Clonar y compilar Elf-Craft
+      - name: 5. Clonar SPRXPatcher (NotNite)
         run: |
           set -euo pipefail
-          git clone --depth=1 https://github.com/fl4r3tech/Elf-Craft.git
-          cd Elf-Craft
-          mkdir -p build
-          cd build
-          cmake ..
-          make -j$(nproc)
-          cd ../..
+          git clone --depth=1 https://github.com/NotNite/SPRXPatcher.git
 
       - name: 6. Verificar archivos de entrada
         run: |
@@ -61,13 +55,13 @@ jobs:
           cd ..
           ls -la EBOOT.elf
 
-      - name: 8. Parchear EBOOT.elf con Elf-Craft
+      - name: 8. Parchear EBOOT.elf con SPRXPatcher
         run: |
           set -o pipefail
           SPRX_PATH="/dev_hdd0/tmp/CharaEdition.sprx"
-          PATCHER=$(find Elf-Craft -type f -executable -name "ps3patch" | head -n1)
-          echo "Parcheador: $PATCHER"
-          "$PATCHER" EBOOT.elf "$SPRX_PATH" EBOOT.patched.elf 2>&1 | tee patch.log
+          cd SPRXPatcher
+          dotnet run --project SPRXPatcher -- ../EBOOT.elf "$SPRX_PATH" ../EBOOT.patched.elf 2>&1 | tee ../patch.log
+          cd ..
           ls -la EBOOT.patched.elf
 
       - name: 9. Firmar EBOOT parcheado con fself
