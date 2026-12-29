@@ -13,32 +13,21 @@ jobs:
       - name: 2. Instalar PS3DK (provee fself)
         uses: BenjiThatFoxGuy/setup-ps3dk@main
 
-      - name: 3. Instalar dependencias y scetool
+      - name: 3. Instalar dependencias del sistema
         run: |
-          set -o pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends git cmake build-essential libgmp10 libmpfr6 libssl3 zlib1g
-          
-          # Clonar y compilar scetool (herramienta de descifrado)
+
+      - name: 4. Clonar y compilar scetool (descifrado)
+        run: |
+          set -o pipefail
           git clone https://github.com/jevinskie/scetool.git
           cd scetool
-          # scetool requiere un archivo de claves. Puedes obtenerlo de tu propio respaldo
-          # o usar un keyset público para CFW. Por simplicidad, asumimos que tienes
-          # un archivo 'keys' en la raíz de tu repo. Súbelo como 'keys' si es necesario.
-          # Si no, scetool puede fallar al descifrar. Asegúrate de tener las claves.
           cmake .
           make -j$(nproc)
           cd ..
 
-      - name: 4. Descifrar EBOOT.BIN original
-        run: |
-          set -o pipefail
-          # scetool necesita su carpeta 'data' con las claves.
-          # Asegúrate de que las claves estén en ./scetool/data/keys
-          # (Puedes obtenerlas de tu propio respaldo de PS3 o de un keyset público para CFW)
-          ./scetool/scetool -d input/EBOOT.BIN EBOOT.elf 2>&1 | tee decrypt.log
-
-      - name: 5. Clonar y compilar Elf-Craft
+      - name: 5. Clonar y compilar Elf-Craft (parcheo)
         run: |
           set -o pipefail
           git clone https://github.com/fl4r3tech/Elf-Craft.git
@@ -48,21 +37,42 @@ jobs:
           make -j$(nproc)
           cd ../..
 
-      - name: 6. Parchear EBOOT.elf
+      - name: 6. Descifrar EBOOT.BIN original con scetool
         run: |
           set -o pipefail
-          # La ruta del SPRX debe coincidir con donde lo pondrás en la PS3
+          # scetool necesita su carpeta de datos (keys, curvas, etc.).
+          # Asegúrate de tener el archivo de claves en input/keys (o la ruta que uses).
+          # Si no lo tienes, descárgalo de una fuente pública para CFW (ej. webMAN-MOD).
+          if [ ! -f input/keys ]; then
+            echo "❌ ERROR: No se encontró input/keys. Debes subir tu archivo de claves."
+            exit 1
+          fi
+
+          # Copiamos el archivo de claves a la carpeta data de scetool
+          mkdir -p scetool/data
+          cp input/keys scetool/data/keys
+
+          # Desciframos el EBOOT.BIN original
+          ./scetool/scetool -d input/EBOOT.BIN EBOOT.elf 2>&1 | tee decrypt.log
+          ls -la EBOOT.elf
+
+      - name: 7. Parchear EBOOT.elf con Elf-Craft
+        run: |
+          set -o pipefail
+          # La ruta debe coincidir exactamente con donde pondrás tu SPRX en la PS3
           SPRX_PATH="/dev_hdd0/tmp/CharaEdition.sprx"
           ./Elf-Craft/build/ps3patch EBOOT.elf EBOOT.patched.elf "$SPRX_PATH" 2>&1 | tee patch.log
+          ls -la EBOOT.patched.elf
 
-      - name: 7. Firmar EBOOT parcheado con fself
+      - name: 8. Firmar EBOOT parcheado con fself (PS3DK)
         run: |
           set -o pipefail
-          # fself está en el PATH después de instalar PS3DK
+          export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
+          # fself genera un archivo "fake-signed" (FSELF) válido para CFW y HEN
           fself EBOOT.patched.elf EBOOT.BIN 2>&1 | tee sign.log
           ls -la EBOOT.BIN
 
-      - name: 8. Guardar artefactos
+      - name: 9. Guardar artefactos
         if: always()
         uses: actions/upload-artifact@v4
         with:
