@@ -7,78 +7,98 @@ jobs:
   build-eboot:
     runs-on: ubuntu-26.04
     steps:
-      - name: 1. Descargar código
+      - name: 1. Descargar codigo
         uses: actions/checkout@v6
 
-      - name: 2. Instalar PS3DK (provee fself)
+      - name: 2. Instalar PS3DK
         uses: BenjiThatFoxGuy/setup-ps3dk@main
 
-      - name: 3. Instalar dependencias del sistema
+      - name: 3. Instalar dependencias
         run: |
+          set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends git cmake build-essential libgmp10 libmpfr6 libssl3 zlib1g
+          sudo apt-get install -y --no-install-recommends \
+            git cmake build-essential \
+            libgmp-dev libmpfr-dev libssl-dev zlib1g-dev
 
-      - name: 4. Clonar y compilar scetool (descifrado)
+      - name: 4. Clonar y compilar scetool
         run: |
-          set -o pipefail
-          git clone https://github.com/jevinskie/scetool.git
+          set -euo pipefail
+          git clone --depth=1 https://github.com/jevinskie/scetool.git
           cd scetool
           cmake .
           make -j$(nproc)
           cd ..
 
-      - name: 5. Clonar y compilar Elf-Craft (parcheo)
+      - name: 5. Clonar y compilar Elf-Craft
         run: |
-          set -o pipefail
-          git clone https://github.com/fl4r3tech/Elf-Craft.git
+          set -euo pipefail
+          git clone --depth=1 https://github.com/fl4r3tech/Elf-Craft.git
           cd Elf-Craft
-          mkdir build && cd build
+          mkdir -p build
+          cd build
           cmake ..
           make -j$(nproc)
           cd ../..
 
-      - name: 6. Descifrar EBOOT.BIN original con scetool
+      - name: 6. Verificar archivos de entrada
+        run: |
+          set -euo pipefail
+          for f in EBOOT.BIN keys ldr_curves vsh_curves; do
+            if [ ! -f "input/$f" ]; then
+              echo "❌ ERROR: Falta input/$f"
+              exit 1
+            fi
+          done
+          echo "✅ Archivos de entrada presentes"
+          ls -la input
+
+      - name: 7. Descifrar EBOOT.BIN con scetool
         run: |
           set -o pipefail
-          # scetool necesita su carpeta de datos (keys, curvas, etc.).
-          # Asegúrate de tener el archivo de claves en input/keys (o la ruta que uses).
-          # Si no lo tienes, descárgalo de una fuente pública para CFW (ej. webMAN-MOD).
-          if [ ! -f input/keys ]; then
-            echo "❌ ERROR: No se encontró input/keys. Debes subir tu archivo de claves."
+          mkdir -p scetool/data
+          cp input/keys scetool/data/keys
+          cp input/ldr_curves scetool/data/ldr_curves
+          cp input/vsh_curves scetool/data/vsh_curves
+
+          cd scetool
+          ./scetool -d ../input/EBOOT.BIN ../EBOOT.elf 2>&1 | tee ../decrypt.log
+          cd ..
+
+          ls -la EBOOT.elf
+
+      - name: 8. Parchear EBOOT.elf con Elf-Craft
+        run: |
+          set -o pipefail
+          SPRX_PATH="/dev_hdd0/tmp/CharaEdition.sprx"
+
+          PATCHER=$(find Elf-Craft -type f -executable -name "ps3patch" | head -n1)
+          if [ -z "$PATCHER" ]; then
+            echo "❌ No se encontró el binario ps3patch"
+            find Elf-Craft -type f -executable
             exit 1
           fi
 
-          # Copiamos el archivo de claves a la carpeta data de scetool
-          mkdir -p scetool/data
-          cp input/keys scetool/data/keys
-
-          # Desciframos el EBOOT.BIN original
-          ./scetool/scetool -d input/EBOOT.BIN EBOOT.elf 2>&1 | tee decrypt.log
-          ls -la EBOOT.elf
-
-      - name: 7. Parchear EBOOT.elf con Elf-Craft
-        run: |
-          set -o pipefail
-          # La ruta debe coincidir exactamente con donde pondrás tu SPRX en la PS3
-          SPRX_PATH="/dev_hdd0/tmp/CharaEdition.sprx"
-          ./Elf-Craft/build/ps3patch EBOOT.elf EBOOT.patched.elf "$SPRX_PATH" 2>&1 | tee patch.log
+          echo "Usando parcheador: $PATCHER"
+          "$PATCHER" EBOOT.elf EBOOT.patched.elf "$SPRX_PATH" 2>&1 | tee patch.log
           ls -la EBOOT.patched.elf
 
-      - name: 8. Firmar EBOOT parcheado con fself (PS3DK)
+      - name: 9. Firmar EBOOT parcheado con fself
         run: |
           set -o pipefail
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
-          # fself genera un archivo "fake-signed" (FSELF) válido para CFW y HEN
           fself EBOOT.patched.elf EBOOT.BIN 2>&1 | tee sign.log
           ls -la EBOOT.BIN
 
-      - name: 9. Guardar artefactos
+      - name: 10. Guardar artefactos
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: eboot-personalizado
           path: |
             EBOOT.BIN
+            EBOOT.elf
+            EBOOT.patched.elf
             decrypt.log
             patch.log
             sign.log
