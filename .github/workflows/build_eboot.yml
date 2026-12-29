@@ -19,15 +19,14 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             git cmake build-essential \
-            libgmp-dev libmpfr-dev libssl-dev zlib1g-dev
+            libgmp-dev libssl-dev zlib1g-dev
 
-      - name: 4. Clonar y compilar scetool
+      - name: 4. Clonar y compilar scetool con make
         run: |
           set -euo pipefail
-          git clone --depth=1 https://github.com/jevinskie/scetool.git
+          git clone --depth=1 https://github.com/naehrwert/scetool.git
           cd scetool
-          cmake .
-          make -j$(nproc)
+          make CFLAGS="-O2 -Wall -Wno-deprecated-declarations" -j$(nproc)
           cd ..
 
       - name: 5. Clonar y compilar Elf-Craft
@@ -45,12 +44,8 @@ jobs:
         run: |
           set -euo pipefail
           for f in EBOOT.BIN keys ldr_curves vsh_curves; do
-            if [ ! -f "input/$f" ]; then
-              echo "❌ ERROR: Falta input/$f"
-              exit 1
-            fi
+            test -f "input/$f" || { echo "Falta input/$f"; exit 1; }
           done
-          echo "✅ Archivos de entrada presentes"
           ls -la input
 
       - name: 7. Descifrar EBOOT.BIN con scetool
@@ -64,23 +59,15 @@ jobs:
           cd scetool
           ./scetool -d ../input/EBOOT.BIN ../EBOOT.elf 2>&1 | tee ../decrypt.log
           cd ..
-
           ls -la EBOOT.elf
 
       - name: 8. Parchear EBOOT.elf con Elf-Craft
         run: |
           set -o pipefail
           SPRX_PATH="/dev_hdd0/tmp/CharaEdition.sprx"
-
           PATCHER=$(find Elf-Craft -type f -executable -name "ps3patch" | head -n1)
-          if [ -z "$PATCHER" ]; then
-            echo "❌ No se encontró el binario ps3patch"
-            find Elf-Craft -type f -executable
-            exit 1
-          fi
-
-          echo "Usando parcheador: $PATCHER"
-          "$PATCHER" EBOOT.elf EBOOT.patched.elf "$SPRX_PATH" 2>&1 | tee patch.log
+          echo "Parcheador: $PATCHER"
+          "$PATCHER" EBOOT.elf "$SPRX_PATH" EBOOT.patched.elf 2>&1 | tee patch.log
           ls -la EBOOT.patched.elf
 
       - name: 9. Firmar EBOOT parcheado con fself
