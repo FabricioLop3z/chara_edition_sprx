@@ -808,7 +808,7 @@ static void draw_hud(void)
 /* ================================================================
  *  3.5  HOOK EN cellGcmSetFlip
  * ================================================================ */
-typedef int (*cellGcmSetFlip_t)(const CellGcmContextData*);
+typedef int32_t (*cellGcmSetFlip_t)(CellGcmContextData*, uint8_t);
 static cellGcmSetFlip_t g_flip_orig   = NULL;
 static uint32_t         g_flip_addr   = 0;
 static uint32_t         g_flip_saved  = 0;
@@ -825,7 +825,7 @@ static void flush_icache(uint32_t addr)
                       :: "r"(addr) : "memory");
 }
 
-static int flip_hook(const CellGcmContextData* ctx);
+static int32_t flip_hook(CellGcmContextData* ctx, uint8_t id);
 
 static bool install_flip_hook(void)
 {
@@ -863,12 +863,12 @@ static void draw_safe(void)
     else if (hud_visible())        draw_hud();
 }
 
-static int flip_hook(const CellGcmContextData* ctx)
+static int32_t flip_hook(CellGcmContextData* ctx, uint8_t id)
 {
     if (g_in_hook) {
         *(volatile uint32_t*)g_flip_addr = g_flip_saved;
         flush_icache(g_flip_addr);
-        int ret = g_flip_orig(ctx);
+        int32_t ret = g_flip_orig(ctx, id);
         *(volatile uint32_t*)g_flip_addr = g_flip_branch;
         flush_icache(g_flip_addr);
         return ret;
@@ -880,7 +880,7 @@ static int flip_hook(const CellGcmContextData* ctx)
 
     *(volatile uint32_t*)g_flip_addr = g_flip_saved;
     flush_icache(g_flip_addr);
-    int ret = g_flip_orig(ctx);
+    int32_t ret = g_flip_orig(ctx, id);
     *(volatile uint32_t*)g_flip_addr = g_flip_branch;
     flush_icache(g_flip_addr);
 
