@@ -280,6 +280,15 @@ static int fs_write(const char* path, const char* buf, int len)
 }
 #endif
 
+/* --- LOG DE ARRANQUE ---
+ * Escribe una marca simple en /dev_hdd0/tmp/CharaEdition_boot.txt
+ * desde chara_start(), antes de crear el hilo. Sirve para confirmar
+ * que el SPRX realmente llega a ejecutarse en la PS3. */
+static void boot_log(void)
+{
+    fs_write("/dev_hdd0/tmp/CharaEdition_boot.txt", "boot ok\n", 8);
+}
+
 static void cfg_defaults(Cfg* c)
 {
     memset(c, 0, sizeof(*c));
@@ -1426,6 +1435,9 @@ extern "C" int chara_start(size_t args, void* argp)
 {
     int r;
     (void)args; (void)argp;
+
+    boot_log();          /* <--- confirmacion de arranque */
+
     cfg_defaults(&g_cfg);
     apply_theme(0);
     g_running = true;
