@@ -29,47 +29,10 @@ jobs:
           #endif
           EOF
 
-          mkdir -p local_include/cell/gcm
-          cat > local_include/cell/gcm/ps3tc_fifo_wrap.h << 'EOF'
-          #pragma once
-          #include <stdint.h>
-          #ifdef __cplusplus
-          extern "C" {
-          #endif
-          int32_t ps3tc_fifo_init_extent(void *tmp, uint32_t cmdSize, uint32_t ioSize, void *ioAddress);
-          void ps3tc_fifo_wrap_install(void *tmp);
-          #ifdef __cplusplus
-          }
-          #endif
-          EOF
-          touch local_include/cell/gcm/gcm_cg_func.h
-
       - name: 4. Compilar main.cpp
         run: |
           set -o pipefail
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
-
-          python3 - << 'PY'
-          with open("main.cpp", "r", encoding="utf-8") as f:
-              s = f.read()
-          if "#define cellDbgFontInit" not in s and "#include <cell/dbgfont.h>" in s:
-              s = s.replace("#include <cell/dbgfont.h>",
-                  "#include <cell/dbgfont.h>\n"
-                  "#undef cellDbgFontInit\n"
-                  "#undef cellDbgFontExit\n"
-                  "#undef cellDbgFontPrintf\n"
-                  "#undef cellDbgFontDraw\n"
-                  "#define cellDbgFontInit(cfg) 0\n"
-                  "#define cellDbgFontExit() ((void)0)\n"
-                  "#define cellDbgFontPrintf(...) ((void)0)\n"
-                  "#define cellDbgFontDraw() ((void)0)\n", 1)
-              with open("main.cpp", "w", encoding="utf-8") as f:
-                  f.write(s)
-              print("cellDbgFont stubbed")
-          else:
-              print("skip dbgfont stub")
-          PY
-
           ppu-g++ -std=gnu++11 -O2 -Wall \
             -I"local_include" \
             -I"$PS3DK/ppu/include" \
@@ -87,26 +50,7 @@ jobs:
           EOF
           ppu-gcc -c thread_alias.S -o thread_alias.o
 
-      - name: 5. Generar stub de cellPad
-        run: |
-          set -o pipefail
-          export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
-          mkdir -p stubs
-
-          cat > stubs/io.yaml << 'EOF'
-          library: cellPad
-          version: 1
-          module: sys_io
-          exports:
-            - name: cellPadGetData
-              nid: '0xBE5BE3BA'
-              signature: |
-                int cellPadGetData(int port, void *data);
-          EOF
-          nidgen stub --input "stubs/io.yaml" -o "stubs/io.S"
-          ppu-gcc -c "stubs/io.S" -o "stubs/io.o"
-
-      - name: 6. Enlazar
+      - name: 5. Enlazar y firmar
         run: |
           set -o pipefail
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
@@ -124,7 +68,7 @@ jobs:
             -T "$PS3DK/ppu/lib/lv2-prx.ld" \
             -o CharaEdition.elf \
             "$PS3DK/ppu/lib/lv2-prx-crt.o" \
-            main.o thread_alias.o stubs/io.o \
+            main.o thread_alias.o \
             -Llocal_lib \
             -L"$PS3DK/ppu/lib" \
             -L"$PS3DEV/ppu/lib" \
@@ -132,15 +76,10 @@ jobs:
             2>&1 | tee link_error.log
 
           prx-gen build CharaEdition.elf -o CharaEdition.prx 2>&1 | tee -a link_error.log
-
-      - name: 7. Firmar SPRX
-        run: |
-          set -o pipefail
-          export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
           make_sprx CharaEdition.prx CharaEdition.sprx 2>&1 | tee -a link_error.log
           ls -la CharaEdition.sprx
 
-      - name: 8. Guardar artefactos
+      - name: 6. Guardar artefactos
         if: always()
         uses: actions/upload-artifact@v4
         with:
