@@ -1,20 +1,12 @@
 /*
  * ================================================================
- *  CHARA EDITION v3.4  -  Minecraft PS3 (NPUB31419)
+ *  CHARA EDITION v1.0  -  Minecraft PS3 (BLES01976)
  * ================================================================
- *  CAMBIOS v3.4:
- *    - Tracking del aim usa el FOV slider (antes AIM_LOCK_CONE,
- *      causaba parpadeo en el rango 30-45 grados)
- *    - Reach default 5.0 (antes 6.0) para coincidir con AIM_RANGE
- *    - Fijar objetivo default OFF (mas "assist", menos "aimbot")
- *    - Mantener default 0.5s (antes 0.3s) para taps mas lentos
- *    - FOV max 60 grados (antes 90) para mantener seguridad con lava
- *
- *  FIXES v3.3 (heredados):
- *    - fs_read/fs_write usan cellFs
- *    - Dibujo movido a hook de cellGcmSetFlip
- *    - get_player valida salud antes de devolver puntero
- *    - g_game_alive: no toca memoria si el juego no esta listo
+ *  Version inicial. Nunca probada en PS3 real con anterioridad.
+ *  - Menu con paginas (Combate / Aim / Vida / Mover / Extra)
+ *  - Aimbot, kill aura, reach, god mode, speed, anti-kb
+ *  - Persistencia en addresses.txt y settings.txt
+ *  - Hook en cellGcmSetFlip para dibujo y HUD
  *
  *  IMPORTANTE: no probado en PS3 real.
  * ================================================================
@@ -45,12 +37,12 @@ static Cfg g_cfg;
 /* ================================================================
  *  1. MODULO SPRX
  * ================================================================ */
-extern "C" int module_start(size_t args, void* argp);
-extern "C" int module_stop(size_t args, void* argp);
+extern "C" int chara_start(size_t args, void* argp);
+extern "C" int chara_stop(size_t args, void* argp);
 
-SYS_MODULE_INFO(CharaEdition, 0, 3, 4);
-SYS_MODULE_START(module_start);
-SYS_MODULE_STOP(module_stop);
+SYS_MODULE_INFO(CharaEdition, 0, 1, 0);
+SYS_MODULE_START(chara_start);
+SYS_MODULE_STOP(chara_stop);
 
 /* ================================================================
  *  ACCESO A MEMORIA
@@ -1227,7 +1219,7 @@ static void aim_switch(uint32_t list, int count, uint32_t pb, float px, float py
     Ent e;
     uint32_t old = g_lock_base;
     if (!lock_on) { toast("FIJAR OBJETIVO: OFF", C_WARN); return; }
-    /* v3.4: usa FOV slider (antes AIM_LOCK_CONE) para consistencia */
+    /* v1.0: usa FOV slider (antes AIM_LOCK_CONE) para consistencia */
     if (pick_player(list, count, pb, px, py, pz, yaw, pit, g_ops[OP_AIM_FOV].valor, old, &e)) {
         g_lock_base = e.base; g_lock_id = e.id; g_lock_idle = 0; g_lock_lost = 0;
         toast(old ? "OBJETIVO CAMBIADO" : "OBJETIVO FIJADO", C_GOLD);
@@ -1289,7 +1281,7 @@ static void cheat_aim(void)
 
     to_target(&e, px, py, pz, &dx, &dy, &dz);
     ang = look_angle(yaw, pit, dx, dy, dz);
-    /* v3.4: usa FOV slider (antes AIM_LOCK_CONE) para tracking */
+    /* v1.0: usa FOV slider (antes AIM_LOCK_CONE) para tracking */
     if (ang > g_ops[OP_AIM_FOV].valor) {
         if (g_lock_base && ++g_lock_lost > AIM_LOST_FRAMES) lock_release();
         return;
@@ -1428,7 +1420,7 @@ static void chara_thread(uint64_t arg)
     sys_ppu_thread_exit(0);
 }
 
-extern "C" int module_start(size_t args, void* argp)
+extern "C" int chara_start(size_t args, void* argp)
 {
     int r;
     (void)args; (void)argp;
@@ -1448,7 +1440,7 @@ extern "C" int module_start(size_t args, void* argp)
     return SYS_PRX_RESIDENT;
 }
 
-extern "C" int module_stop(size_t args, void* argp)
+extern "C" int chara_stop(size_t args, void* argp)
 {
     uint64_t ret = 0;
     (void)args; (void)argp;
