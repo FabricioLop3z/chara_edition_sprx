@@ -808,7 +808,7 @@ static void draw_hud(void)
 /* ================================================================
  *  3.5  HOOK EN cellGcmSetFlip
  * ================================================================ */
-typedef int (*cellGcmSetFlip_t)(CellGcmContextData*);
+typedef int (*cellGcmSetFlip_t)(const CellGcmContextData*);
 static cellGcmSetFlip_t g_flip_orig   = NULL;
 static uint32_t         g_flip_addr   = 0;
 static uint32_t         g_flip_saved  = 0;
@@ -825,7 +825,7 @@ static void flush_icache(uint32_t addr)
                       :: "r"(addr) : "memory");
 }
 
-static int flip_hook(CellGcmContextData* ctx);
+static int flip_hook(const CellGcmContextData* ctx);
 
 static bool install_flip_hook(void)
 {
@@ -863,7 +863,7 @@ static void draw_safe(void)
     else if (hud_visible())        draw_hud();
 }
 
-static int flip_hook(CellGcmContextData* ctx)
+static int flip_hook(const CellGcmContextData* ctx)
 {
     if (g_in_hook) {
         *(volatile uint32_t*)g_flip_addr = g_flip_saved;
