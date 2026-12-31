@@ -13,44 +13,16 @@ jobs:
       - name: 2. Instalar PS3DK
         uses: BenjiThatFoxGuy/setup-ps3dk@main
 
-      - name: 3. Crear headers faltantes
-        run: |
-          mkdir -p local_include/lv2
-          cat > local_include/lv2/thread.h << 'EOF'
-          #pragma once
-          #include <sys/thread.h>
-          #include <stdint.h>
-          #ifdef __cplusplus
-          extern "C" {
-          #endif
-          int sysThreadGetId(uint64_t *thread_id);
-          #ifdef __cplusplus
-          }
-          #endif
-          EOF
-
-      - name: 4. Compilar main.cpp
+      - name: 3. Compilar main.cpp
         run: |
           set -o pipefail
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
           ppu-g++ -std=gnu++11 -O2 -Wall \
-            -I"local_include" \
             -I"$PS3DK/ppu/include" \
             -I"$PS3DK/include" \
             -c main.cpp -o main.o 2>&1 | tee build_error.log
 
-          cat > thread_alias.S << 'EOF'
-          .text
-          .globl __lv2_ppu_thread_create
-          __lv2_ppu_thread_create:
-              b __sys_ppu_thread_create
-          .globl __lv2_thread_exit
-          __lv2_thread_exit:
-              b __sys_ppu_thread_exit
-          EOF
-          ppu-gcc -c thread_alias.S -o thread_alias.o
-
-      - name: 5. Enlazar y firmar
+      - name: 4. Enlazar y firmar
         run: |
           set -o pipefail
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
@@ -68,7 +40,7 @@ jobs:
             -T "$PS3DK/ppu/lib/lv2-prx.ld" \
             -o CharaEdition.elf \
             "$PS3DK/ppu/lib/lv2-prx-crt.o" \
-            main.o thread_alias.o \
+            main.o \
             -Llocal_lib \
             -L"$PS3DK/ppu/lib" \
             -L"$PS3DEV/ppu/lib" \
@@ -79,7 +51,7 @@ jobs:
           make_sprx CharaEdition.prx CharaEdition.sprx 2>&1 | tee -a link_error.log
           ls -la CharaEdition.sprx
 
-      - name: 6. Guardar artefactos
+      - name: 5. Guardar artefactos
         if: always()
         uses: actions/upload-artifact@v4
         with:
