@@ -22,6 +22,17 @@ jobs:
             -I"$PS3DK/include" \
             -c main.cpp -o main.o 2>&1 | tee build_error.log
 
+          cat > thread_alias.S << 'EOF'
+          .text
+          .globl __lv2_ppu_thread_create
+          __lv2_ppu_thread_create:
+              b __sys_ppu_thread_create
+          .globl __lv2_thread_exit
+          __lv2_thread_exit:
+              b __sys_ppu_thread_exit
+          EOF
+          ppu-gcc -c thread_alias.S -o thread_alias.o
+
       - name: 4. Enlazar y firmar
         run: |
           set -o pipefail
@@ -40,7 +51,7 @@ jobs:
             -T "$PS3DK/ppu/lib/lv2-prx.ld" \
             -o CharaEdition.elf \
             "$PS3DK/ppu/lib/lv2-prx-crt.o" \
-            main.o \
+            main.o thread_alias.o \
             -Llocal_lib \
             -L"$PS3DK/ppu/lib" \
             -L"$PS3DEV/ppu/lib" \
