@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-#define MOD_VERSION  "3.4"
+#define MOD_VERSION  "1.0"
 #define CHARA_DIR    "/dev_hdd0/tmp/CharaEdition/"
 
 /* ================================================================
