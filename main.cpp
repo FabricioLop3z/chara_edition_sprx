@@ -1456,3 +1456,7 @@ extern "C" int chara_stop(size_t args, void* argp)
     }
     return CELL_OK;
 }
+
+/* newlib libm (acosf/fmodf/sqrtf) llama a __errno() para setear errno.
+ * En PS3DK no está definida por defecto; la añadimos aquí. */
+extern "C" int *__errno(void) { static int e = 0; return &e; }
