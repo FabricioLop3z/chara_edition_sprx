@@ -44,12 +44,11 @@ jobs:
           EOF
           touch local_include/cell/gcm/gcm_cg_func.h
 
-      - name: 4. Compilar main.cpp (con stubs de dbgfont via #define)
+      - name: 4. Compilar main.cpp
         run: |
           set -o pipefail
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
 
-          # Stub temporal de cellDbgFont para que enlace sin NIDs aún
           python3 - << 'PY'
           with open("main.cpp", "r", encoding="utf-8") as f:
               s = f.read()
@@ -62,7 +61,7 @@ jobs:
                   "#undef cellDbgFontDraw\n"
                   "#define cellDbgFontInit(cfg) 0\n"
                   "#define cellDbgFontExit() ((void)0)\n"
-                  "#define cellDbgFontPrintf(...) 0\n"
+                  "#define cellDbgFontPrintf(...) ((void)0)\n"
                   "#define cellDbgFontDraw() ((void)0)\n", 1)
               with open("main.cpp", "w", encoding="utf-8") as f:
                   f.write(s)
@@ -88,7 +87,7 @@ jobs:
           EOF
           ppu-gcc -c thread_alias.S -o thread_alias.o
 
-      - name: 5. Generar stubs
+      - name: 5. Generar stub de cellPad
         run: |
           set -o pipefail
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
@@ -106,19 +105,6 @@ jobs:
           EOF
           nidgen stub --input "stubs/io.yaml" -o "stubs/io.S"
           ppu-gcc -c "stubs/io.S" -o "stubs/io.o"
-
-          cat > stubs/gcm.yaml << 'EOF'
-          library: cellGcmSys
-          version: 1
-          module: sys_io
-          exports:
-            - name: cellGcmSetFlip
-              nid: '0x21D0920E'
-              signature: |
-                int cellGcmSetFlip(void *ctx);
-          EOF
-          nidgen stub --input "stubs/gcm.yaml" -o "stubs/gcm.S"
-          ppu-gcc -c "stubs/gcm.S" -o "stubs/gcm.o"
 
       - name: 6. Enlazar
         run: |
@@ -138,7 +124,7 @@ jobs:
             -T "$PS3DK/ppu/lib/lv2-prx.ld" \
             -o CharaEdition.elf \
             "$PS3DK/ppu/lib/lv2-prx-crt.o" \
-            main.o thread_alias.o stubs/io.o stubs/gcm.o \
+            main.o thread_alias.o stubs/io.o \
             -Llocal_lib \
             -L"$PS3DK/ppu/lib" \
             -L"$PS3DEV/ppu/lib" \
