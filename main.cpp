@@ -13,6 +13,7 @@
  */
 
 #include <sys/prx.h>
+#include <sys/moduleexport.h>
 #include <sys/return_code.h>
 #include <sys/ppu_thread.h>
 #include <sys/timer.h>
@@ -807,7 +808,7 @@ static void draw_hud(void)
 /* ================================================================
  *  3.5  HOOK EN cellGcmSetFlip
  * ================================================================ */
-typedef int (*cellGcmSetFlip_t)(void*);
+typedef int (*cellGcmSetFlip_t)(CellGcmContextData*);
 static cellGcmSetFlip_t g_flip_orig   = NULL;
 static uint32_t         g_flip_addr   = 0;
 static uint32_t         g_flip_saved  = 0;
@@ -824,11 +825,12 @@ static void flush_icache(uint32_t addr)
                       :: "r"(addr) : "memory");
 }
 
-static int flip_hook(void* ctx);
+static int flip_hook(CellGcmContextData* ctx);
 
 static bool install_flip_hook(void)
 {
-    uint32_t target = (uint32_t)&cellGcmSetFlip;
+    cellGcmSetFlip_t target_fn = static_cast<cellGcmSetFlip_t>(&cellGcmSetFlip);
+    uint32_t target = (uint32_t)target_fn;
     uint32_t hook   = (uint32_t)&flip_hook;
 
     if (g_hook_ok) return true;
@@ -861,7 +863,7 @@ static void draw_safe(void)
     else if (hud_visible())        draw_hud();
 }
 
-static int flip_hook(void* ctx)
+static int flip_hook(CellGcmContextData* ctx)
 {
     if (g_in_hook) {
         *(volatile uint32_t*)g_flip_addr = g_flip_saved;
