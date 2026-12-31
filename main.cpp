@@ -2,13 +2,7 @@
  * ================================================================
  *  CHARA EDITION v1.0  -  Minecraft PS3 (BLES01976)
  * ================================================================
- *  Version inicial. Nunca probada en PS3 real con anterioridad.
- *  - Menu con paginas (Combate / Aim / Vida / Mover / Extra)
- *  - Aimbot, kill aura, reach, god mode, speed, anti-kb
- *  - Persistencia en addresses.txt y settings.txt
- *  - Hook en cellGcmSetFlip para dibujo y HUD
- *
- *  IMPORTANTE: no probado en PS3 real.
+ *  Version de diagnostico: sin hook de pantalla, sin GCM.
  * ================================================================
  */
 
@@ -19,7 +13,6 @@
 #include <sys/timer.h>
 #include <cell/pad.h>
 #include <cell/dbgfont.h>
-#include <cell/gcm.h>
 
 #include <stddef.h>
 #include <stdint.h>
@@ -130,8 +123,6 @@ static bool wr_coord(uint32_t a, float v)  { return COORD_IS_DOUBLE ? wr_f64(a, 
 static bool rd_reach(uint32_t a, float* o) { return REACH_IS_DOUBLE ? rd_f64(a, o) : rd_f32(a, o); }
 static bool wr_reach(uint32_t a, float v)  { return REACH_IS_DOUBLE ? wr_f64(a, v) : wr_f32(a, v); }
 
-/* Valida salud antes de devolver el puntero del jugador.
- * Evita escribir en direcciones basura si el puntero esta corrupto. */
 static bool get_player(uint32_t* base)
 {
     uint32_t p;
@@ -154,13 +145,11 @@ static bool get_player(uint32_t* base)
  *  2. LISTA DE OPCIONES DEL MENU
  * ================================================================ */
 static Opcion g_ops[OP_COUNT] = {
-    /* ---- COMBATE ---- */
     { "Reach Fix",          TIPO_TOGGLE, PAG_COMBATE, false, false, 0.0f,  0.0f,   0.0f, 0.0f, 0, ""    },
     { "Distancia",          TIPO_SLIDER, PAG_COMBATE, false, false, 5.0f,  4.5f,  20.0f, 0.5f, 1, ""    },
     { "Kill Aura",          TIPO_TOGGLE, PAG_COMBATE, false, false, 0.0f,  0.0f,   0.0f, 0.0f, 0, ""    },
     { "Golpes por seg",     TIPO_SLIDER, PAG_COMBATE, false, false, 3.0f,  1.0f,  10.0f, 1.0f, 0, "/s"  },
     { "Incluir jugadores",  TIPO_TOGGLE, PAG_COMBATE, false, false, 0.0f,  0.0f,   0.0f, 0.0f, 0, ""    },
-    /* ---- AIM ---- */
     { "Auto-Aim",           TIPO_TOGGLE, PAG_AIM,     false, false, 0.0f,  0.0f,   0.0f, 0.0f, 0, ""    },
     { "Fuerza",             TIPO_SLIDER, PAG_AIM,     false, false, 50.0f, 5.0f, 100.0f, 5.0f, 0, "%"   },
     { "Campo (FOV)",        TIPO_SLIDER, PAG_AIM,     false, false, 45.0f, 10.0f, 60.0f, 5.0f, 0, "deg" },
@@ -168,21 +157,17 @@ static Opcion g_ops[OP_COUNT] = {
     { "Fijar objetivo",     TIPO_TOGGLE, PAG_AIM,     false, false, 0.0f,  0.0f,   0.0f, 0.0f, 0, ""    },
     { "Mantener",           TIPO_SLIDER, PAG_AIM,     false, false, 0.5f,  0.0f,   3.0f, 0.1f, 1, "s"   },
     { "Indicador pantalla", TIPO_TOGGLE, PAG_AIM,     false, true,  0.0f,  0.0f,   0.0f, 0.0f, 0, ""    },
-    /* ---- VIDA ---- */
     { "God Mode",           TIPO_TOGGLE, PAG_VIDA,    false, false, 0.0f,  0.0f,   0.0f, 0.0f, 0, ""    },
     { "Comida infinita",    TIPO_TOGGLE, PAG_VIDA,    false, false, 0.0f,  0.0f,   0.0f, 0.0f, 0, ""    },
     { "Sin dano de caida",  TIPO_TOGGLE, PAG_VIDA,    false, false, 0.0f,  0.0f,   0.0f, 0.0f, 0, ""    },
-    /* ---- MOVER ---- */
     { "Speed Hack",         TIPO_TOGGLE, PAG_MOVER,   false, false, 0.0f,  0.0f,   0.0f, 0.0f, 0, ""    },
     { "Velocidad",          TIPO_SLIDER, PAG_MOVER,   false, false, 2.0f,  1.1f,   5.0f, 0.1f, 1, "x"   },
     { "Anti-Knockback",     TIPO_TOGGLE, PAG_MOVER,   false, false, 0.0f,  0.0f,   0.0f, 0.0f, 0, ""    },
-    /* ---- EXTRA ---- */
     { "Tema",               TIPO_CHOICE, PAG_EXTRA,   true,  false, 0.0f,  0.0f,   3.0f, 1.0f, 0, ""    },
     { "Recargar addresses", TIPO_ACTION, PAG_EXTRA,   true,  false, 0.0f,  0.0f,   0.0f, 0.0f, 0, ""    }
 };
 
 static const char* const PAG_NAMES[PAG_COUNT] = { "COMBATE", "AIM", "VIDA", "MOVER", "EXTRA" };
-
 static MenuState g_menu = { false, PAG_COMBATE, OP_REACH };
 
 static void cfg_reload(void);
@@ -236,9 +221,9 @@ static void toast(const char* text, uint32_t col)
 }
 
 /* ================================================================
- *  CONFIGURACION (addresses.txt) Y AJUSTES (settings.txt)
+ *  CONFIGURACION Y ARCHIVOS
  * ================================================================ */
-static char g_filebuf[16384];
+static char g_filebuf[4096];
 
 #ifdef CHARA_HOST_TEST
 extern int host_fs_read(const char* path, char* buf, int cap);
@@ -279,15 +264,6 @@ static int fs_write(const char* path, const char* buf, int len)
     return (nwritten == (uint64_t)len) ? 0 : -1;
 }
 #endif
-
-/* --- LOG DE ARRANQUE ---
- * Escribe una marca simple en /dev_hdd0/tmp/CharaEdition_boot.txt
- * desde chara_start(), antes de crear el hilo. Sirve para confirmar
- * que el SPRX realmente llega a ejecutarse en la PS3. */
-static void boot_log(void)
-{
-    fs_write("/dev_hdd0/tmp/CharaEdition_boot.txt", "boot ok\n", 8);
-}
 
 static void cfg_defaults(Cfg* c)
 {
@@ -570,7 +546,7 @@ static void settings_save_if_dirty(void)
 }
 
 /* ================================================================
- *  3. DIBUJO DEL MENU
+ *  3. DIBUJO DEL MENU (desactivado en este diagnostico)
  * ================================================================ */
 static bool g_draw_tried = false;
 static bool g_font_owned = false;
@@ -812,88 +788,6 @@ static void draw_hud(void)
         if (g_lock_base) put(cx, HUD_Y, C_GOLD, " [FIJO]");
     }
     cellDbgFontDraw();
-}
-
-/* ================================================================
- *  3.5  HOOK EN cellGcmSetFlip
- * ================================================================ */
-typedef int32_t (*cellGcmSetFlip_t)(CellGcmContextData*, uint8_t);
-static cellGcmSetFlip_t g_flip_orig   = NULL;
-static uint32_t         g_flip_addr   = 0;
-static uint32_t         g_flip_saved  = 0;
-static uint32_t         g_flip_branch = 0;
-static volatile bool    g_in_hook     = false;
-static volatile bool    g_hook_ok     = false;
-
-static void flush_icache(uint32_t addr)
-{
-    __asm__ volatile ("dcbf 0, %0\n"
-                      "icbi 0, %0\n"
-                      "sync\n"
-                      "isync\n"
-                      :: "r"(addr) : "memory");
-}
-
-static int32_t flip_hook(CellGcmContextData* ctx, uint8_t id);
-
-static bool install_flip_hook(void)
-{
-    cellGcmSetFlip_t target_fn = static_cast<cellGcmSetFlip_t>(&cellGcmSetFlip);
-    uint32_t target = (uint32_t)target_fn;
-    uint32_t hook   = (uint32_t)&flip_hook;
-
-    if (g_hook_ok) return true;
-    if (target == 0 || hook == 0 || (target & 3) != 0) return false;
-
-    g_flip_addr   = target;
-    g_flip_orig   = (cellGcmSetFlip_t)target;
-    g_flip_saved  = *(volatile uint32_t*)target;
-
-    int32_t  delta = (int32_t)(hook - target);
-    g_flip_branch = 0x48000000u | ((uint32_t)delta & 0x03FFFFFCu);
-
-    *(volatile uint32_t*)target = g_flip_branch;
-    flush_icache(target);
-    g_hook_ok = true;
-    return true;
-}
-
-static void uninstall_flip_hook(void)
-{
-    if (!g_hook_ok) return;
-    *(volatile uint32_t*)g_flip_addr = g_flip_saved;
-    flush_icache(g_flip_addr);
-    g_hook_ok = false;
-}
-
-static void draw_safe(void)
-{
-    if (g_menu.abierto)            draw_menu();
-    else if (hud_visible())        draw_hud();
-}
-
-static int32_t flip_hook(CellGcmContextData* ctx, uint8_t id)
-{
-    if (g_in_hook) {
-        *(volatile uint32_t*)g_flip_addr = g_flip_saved;
-        flush_icache(g_flip_addr);
-        int32_t ret = g_flip_orig(ctx, id);
-        *(volatile uint32_t*)g_flip_addr = g_flip_branch;
-        flush_icache(g_flip_addr);
-        return ret;
-    }
-
-    g_in_hook = true;
-    draw_safe();
-    g_in_hook = false;
-
-    *(volatile uint32_t*)g_flip_addr = g_flip_saved;
-    flush_icache(g_flip_addr);
-    int32_t ret = g_flip_orig(ctx, id);
-    *(volatile uint32_t*)g_flip_addr = g_flip_branch;
-    flush_icache(g_flip_addr);
-
-    return ret;
 }
 
 /* ================================================================
@@ -1230,7 +1124,6 @@ static void aim_switch(uint32_t list, int count, uint32_t pb, float px, float py
     Ent e;
     uint32_t old = g_lock_base;
     if (!lock_on) { toast("FIJAR OBJETIVO: OFF", C_WARN); return; }
-    /* v1.0: usa FOV slider (antes AIM_LOCK_CONE) para consistencia */
     if (pick_player(list, count, pb, px, py, pz, yaw, pit, g_ops[OP_AIM_FOV].valor, old, &e)) {
         g_lock_base = e.base; g_lock_id = e.id; g_lock_idle = 0; g_lock_lost = 0;
         toast(old ? "OBJETIVO CAMBIADO" : "OBJETIVO FIJADO", C_GOLD);
@@ -1292,7 +1185,6 @@ static void cheat_aim(void)
 
     to_target(&e, px, py, pz, &dx, &dy, &dz);
     ang = look_angle(yaw, pit, dx, dy, dz);
-    /* v1.0: usa FOV slider (antes AIM_LOCK_CONE) para tracking */
     if (ang > g_ops[OP_AIM_FOV].valor) {
         if (g_lock_base && ++g_lock_lost > AIM_LOST_FRAMES) lock_release();
         return;
@@ -1420,6 +1312,9 @@ static bool             g_thread_ok = false;
 static void chara_thread(uint64_t arg)
 {
     (void)arg;
+
+    fs_write("/dev_hdd0/tmp/CharaEdition_thread.txt", "thread ok\n", 10);
+
     chara_boot();
     while (g_running) {
         chara_frame();
@@ -1436,7 +1331,7 @@ extern "C" int chara_start(size_t args, void* argp)
     int r;
     (void)args; (void)argp;
 
-    boot_log();          /* <--- confirmacion de arranque */
+    fs_write("/dev_hdd0/tmp/CharaEdition_boot.txt", "boot ok\n", 8);
 
     cfg_defaults(&g_cfg);
     apply_theme(0);
@@ -1449,12 +1344,6 @@ extern "C" int chara_start(size_t args, void* argp)
     }
     g_thread_ok = true;
 
-    /* Hook de cellGcmSetFlip DESACTIVADO temporalmente.
-     * Sospecha: provoca inestabilidad del sistema (mando/trofeos) al
-     * desincronizar el FIFO de la GPU. Cuando boot_log confirme que el
-     * SPRX corre, se rediseñara el hook usando cellGcmSetPrepareFlip. */
-    // install_flip_hook();
-
     return SYS_PRX_RESIDENT;
 }
 
@@ -1464,8 +1353,6 @@ extern "C" int chara_stop(size_t args, void* argp)
     (void)args; (void)argp;
     g_running = false;
 
-    uninstall_flip_hook();
-
     if (g_thread_ok) {
         sys_ppu_thread_join(g_thread, &ret);
         g_thread_ok = false;
@@ -1473,6 +1360,5 @@ extern "C" int chara_stop(size_t args, void* argp)
     return CELL_OK;
 }
 
-/* newlib libm (acosf/fmodf/sqrtf) llama a __errno() para setear errno.
- * En PS3DK no está definida por defecto; la añadimos aquí. */
+/* newlib libm (acosf/fmodf/sqrtf) llama a __errno() para setear errno. */
 extern "C" int *__errno(void) { static int e = 0; return &e; }
