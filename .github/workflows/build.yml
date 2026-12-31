@@ -1,8 +1,6 @@
 name: Compilar Chara Edition
 
 on:
-  push:
-    branches: [ "main" ]
   workflow_dispatch:
 
 jobs:
@@ -15,7 +13,7 @@ jobs:
       - name: 2. Instalar PS3DK
         uses: BenjiThatFoxGuy/setup-ps3dk@main
 
-      - name: 3. Crear puentes de headers faltantes
+      - name: 3. Crear headers faltantes
         run: |
           mkdir -p local_include/lv2
           cat > local_include/lv2/thread.h << 'EOF'
@@ -44,21 +42,19 @@ jobs:
           }
           #endif
           EOF
-
           touch local_include/cell/gcm/gcm_cg_func.h
 
-      - name: 4. Parchear main.cpp (diagnostico puro)
+      - name: 4. Compilar main.cpp (con stubs de dbgfont via #define)
         run: |
+          set -o pipefail
+          export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
+
+          # Stub temporal de cellDbgFont para que enlace sin NIDs aún
           python3 - << 'PY'
           with open("main.cpp", "r", encoding="utf-8") as f:
-              src = f.read()
-          src = src.replace("\r\n", "\n")
-
-          if "#include <sys/moduleexport.h>" not in src:
-              src = src.replace("#include <sys/prx.h>", "#include <sys/prx.h>\n#include <sys/moduleexport.h>", 1)
-
-          if "#define cellDbgFontPrintf" not in src:
-              src = src.replace("#include <cell/dbgfont.h>",
+              s = f.read()
+          if "#define cellDbgFontInit" not in s and "#include <cell/dbgfont.h>" in s:
+              s = s.replace("#include <cell/dbgfont.h>",
                   "#include <cell/dbgfont.h>\n"
                   "#undef cellDbgFontInit\n"
                   "#undef cellDbgFontExit\n"
@@ -68,137 +64,18 @@ jobs:
                   "#define cellDbgFontExit() ((void)0)\n"
                   "#define cellDbgFontPrintf(...) 0\n"
                   "#define cellDbgFontDraw() ((void)0)\n", 1)
-
-          src = src.replace("module_start(size_t args, void* argp)", "chara_module_start(size_t args, void* argp)")
-          src = src.replace("module_stop(size_t args, void* argp)", "chara_module_stop(size_t args, void* argp)")
-          src = src.replace("SYS_MODULE_START(module_start);", "SYS_MODULE_START(chara_module_start);")
-          src = src.replace("SYS_MODULE_STOP(module_stop);", "SYS_MODULE_STOP(chara_module_stop);")
-
-          if "__errno(void)" not in src:
-              src += '\nextern "C" int *__errno(void) { static int e = 0; return &e; }\n'
-
-          start_marker = "typedef int (*cellGcmSetFlip_t)(void*);"
-          end_marker = "/* ================================================================\n *  4. CONTROL"
-
-          dummy_hook = r'''static bool install_flip_hook(void) { return false; }
-          static void uninstall_flip_hook(void) {}
-          static void draw_safe(void) {}
-
-          '''
-
-          if start_marker in src and end_marker in src:
-              a = src.index(start_marker)
-              b = src.index(end_marker)
-              src = src[:a] + dummy_hook + src[b:]
-
-          old_read_pad = """static int read_pad(uint16_t* out)
-          {
-              CellPadData d;
-              memset(&d, 0, sizeof(d));
-              if (cellPadGetData(0, &d) != CELL_OK) return -1;
-              if (d.len < 4) return 0;
-              *out = (uint16_t)((d.button[2] & 0xFF) | ((d.button[3] & 0xFF) << 8));
-              return 1;
-          }"""
-
-          new_read_pad = """static int g_diag_last_r = -2;
-          static int g_diag_last_len = -1;
-          static int g_diag_last_port = -1;
-          static uint32_t g_diag_ticks = 0;
-          static bool g_diag_prev_menu = false;
-
-          static int read_pad(uint16_t* out)
-          {
-              CellPadData d;
-              int p, rc, first_rc = -999;
-              for (p = 0; p < 7; p++) {
-                  memset(&d, 0, sizeof(d));
-                  rc = cellPadGetData(p, &d);
-                  if (p == 0) first_rc = rc;
-                  if (rc == CELL_OK && d.len >= 4) {
-                      g_diag_last_port = p;
-                      g_diag_last_len = (int)d.len;
-                      *out = (uint16_t)((d.button[2] & 0xFF) | ((d.button[3] & 0xFF) << 8));
-                      g_diag_last_r = 1;
-                      return 1;
-                  }
-              }
-              g_diag_last_port = -1;
-              g_diag_last_len = 0;
-              g_diag_last_r = (first_rc == CELL_OK) ? 0 : -1;
-              return g_diag_last_r;
-          }"""
-
-          if old_read_pad in src:
-              src = src.replace(old_read_pad, new_read_pad, 1)
-
-          old_thread = """static void chara_thread(uint64_t arg)
-          {
-              (void)arg;
-              chara_boot();
-              while (g_running) {
-                  chara_frame();
-                  sys_timer_usleep(LOOP_US);
-              }
-              settings_save_if_dirty();
-              restore_all();
-              if (g_font_owned) { cellDbgFontExit(); g_font_owned = false; }
-              sys_ppu_thread_exit(0);
-          }"""
-
-          new_thread = """static void diag_write_log(void)
-          {
-              char lbuf[320];
-              snprintf(lbuf, sizeof(lbuf),
-                  "tick=%u\\ncfg_found=%d keys_ok=%d keys_bad=%d\\n"
-                  "pad_r=%d pad_port=%d pad_len=%d btns=0x%04X\\n"
-                  "game_alive=%d menu=%d\\n",
-                  (unsigned)g_diag_ticks,
-                  g_cfg.found, g_cfg.keys_ok, g_cfg.keys_bad,
-                  g_diag_last_r, g_diag_last_port, g_diag_last_len, (unsigned)g_btns,
-                  (int)g_game_alive, (int)g_menu.abierto);
-              fs_write("/dev_hdd0/tmp/CharaEdition_log.txt", lbuf, (int)strlen(lbuf));
-          }
-
-          static void chara_thread(uint64_t arg)
-          {
-              (void)arg;
-              chara_boot();
-              diag_write_log();
-              while (g_running) {
-                  chara_frame();
-                  g_diag_ticks++;
-                  if (g_diag_ticks == 1 || (g_diag_ticks % 30) == 0 ||
-                      g_menu.abierto != g_diag_prev_menu) {
-                      g_diag_prev_menu = g_menu.abierto;
-                      diag_write_log();
-                  }
-                  sys_timer_usleep(LOOP_US);
-              }
-              settings_save_if_dirty();
-              restore_all();
-              sys_ppu_thread_exit(0);
-          }"""
-
-          if old_thread in src:
-              src = src.replace(old_thread, new_thread, 1)
-
-          with open("main.cpp", "w", encoding="utf-8") as f:
-              f.write(src)
-          print("main.cpp parcheado para diagnostico puro")
+              with open("main.cpp", "w", encoding="utf-8") as f:
+                  f.write(s)
+              print("cellDbgFont stubbed")
+          else:
+              print("skip dbgfont stub")
           PY
 
-      - name: 5. Compilar main.cpp y alias de hilos
-        run: |
-          set -o pipefail
-          export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
-          echo "=== INICIO COMPILACION ==="
           ppu-g++ -std=gnu++11 -O2 -Wall \
             -I"local_include" \
             -I"$PS3DK/ppu/include" \
             -I"$PS3DK/include" \
             -c main.cpp -o main.o 2>&1 | tee build_error.log
-          echo "=== FIN COMPILACION ==="
 
           cat > thread_alias.S << 'EOF'
           .text
@@ -211,7 +88,7 @@ jobs:
           EOF
           ppu-gcc -c thread_alias.S -o thread_alias.o
 
-      - name: 6. Generar stub de cellPad (sys_io)
+      - name: 5. Generar stubs
         run: |
           set -o pipefail
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
@@ -227,15 +104,26 @@ jobs:
               signature: |
                 int cellPadGetData(int port, void *data);
           EOF
-
           nidgen stub --input "stubs/io.yaml" -o "stubs/io.S"
           ppu-gcc -c "stubs/io.S" -o "stubs/io.o"
 
-      - name: 7. Enlazar, generar PRX, parchear flags y firmar SPRX
+          cat > stubs/gcm.yaml << 'EOF'
+          library: cellGcmSys
+          version: 1
+          module: sys_io
+          exports:
+            - name: cellGcmSetFlip
+              nid: '0x21D0920E'
+              signature: |
+                int cellGcmSetFlip(void *ctx);
+          EOF
+          nidgen stub --input "stubs/gcm.yaml" -o "stubs/gcm.S"
+          ppu-gcc -c "stubs/gcm.S" -o "stubs/gcm.o"
+
+      - name: 6. Enlazar
         run: |
           set -o pipefail
           export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
-
           mkdir -p local_lib
           for f in "$PS3DK/ppu/lib"/lib*_stub.a; do
             [ -e "$f" ] || continue
@@ -243,62 +131,26 @@ jobs:
             ln -sf "$f" "local_lib/${base}.a"
           done
           ar rcs local_lib/librt.a
-          echo "=== Symlinks local_lib ==="
-          ls -la local_lib
 
           STUBS=$(ls "$PS3DK/ppu/lib"/lib*_stub.a | tr '\n' ' ')
-          echo "STUBS encontrados: $STUBS"
 
-          echo "=== LINK ELF ==="
           ppu-g++ -O2 -nostartfiles -Wl,-q \
             -T "$PS3DK/ppu/lib/lv2-prx.ld" \
             -o CharaEdition.elf \
             "$PS3DK/ppu/lib/lv2-prx-crt.o" \
-            main.o thread_alias.o stubs/io.o \
+            main.o thread_alias.o stubs/io.o stubs/gcm.o \
             -Llocal_lib \
             -L"$PS3DK/ppu/lib" \
             -L"$PS3DEV/ppu/lib" \
             -Wl,--start-group $STUBS -Wl,--end-group \
             2>&1 | tee link_error.log
-          ls -la CharaEdition.elf
 
-          echo "=== PRX-GEN BUILD ==="
           prx-gen build CharaEdition.elf -o CharaEdition.prx 2>&1 | tee -a link_error.log
-          ls -la CharaEdition.prx
 
-          echo "=== PARCHEAR P_FLAGS (SPU BIT) ==="
-          python3 - << 'PY'
-          import struct, sys
-
-          path = "CharaEdition.prx"
-          with open(path, "rb") as f:
-              data = bytearray(f.read())
-
-          if data[0:4] != b'\x7fELF' or data[4] != 2 or data[5] != 2:
-              print("No es ELF64 big-endian")
-              sys.exit(1)
-
-          e_phoff = struct.unpack_from(">Q", data, 32)[0]
-          e_phentsize = struct.unpack_from(">H", data, 54)[0]
-          e_phnum = struct.unpack_from(">H", data, 56)[0]
-
-          patched = 0
-          for i in range(e_phnum):
-              off = e_phoff + i * e_phentsize
-              p_type = struct.unpack_from(">I", data, off)[0]
-              p_flags = struct.unpack_from(">I", data, off + 4)[0]
-              if p_type == 1:
-                  new_flags = 0x00400007 if (p_flags & 1) else 0x00600006
-                  struct.pack_into(">I", data, off + 4, new_flags)
-                  patched += 1
-                  print(f"Segmento {i}: p_flags 0x{p_flags:08x} -> 0x{new_flags:08x}")
-
-          with open(path, "wb") as f:
-              f.write(data)
-          print(f"Parcheados {patched} segmentos")
-          PY
-
-          echo "=== MAKE_SPRX ==="
+      - name: 7. Firmar SPRX
+        run: |
+          set -o pipefail
+          export PATH="$PS3DEV/ppu/bin:$PS3DEV/bin:$PATH"
           make_sprx CharaEdition.prx CharaEdition.sprx 2>&1 | tee -a link_error.log
           ls -la CharaEdition.sprx
 
