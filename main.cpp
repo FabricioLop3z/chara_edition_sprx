@@ -1449,7 +1449,11 @@ extern "C" int chara_start(size_t args, void* argp)
     }
     g_thread_ok = true;
 
-    install_flip_hook();
+    /* Hook de cellGcmSetFlip DESACTIVADO temporalmente.
+     * Sospecha: provoca inestabilidad del sistema (mando/trofeos) al
+     * desincronizar el FIFO de la GPU. Cuando boot_log confirme que el
+     * SPRX corre, se rediseñara el hook usando cellGcmSetPrepareFlip. */
+    // install_flip_hook();
 
     return SYS_PRX_RESIDENT;
 }
