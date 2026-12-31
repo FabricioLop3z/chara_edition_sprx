@@ -4,6 +4,7 @@
 #include <sys/ppu_thread.h>
 #include <sys/timer.h>
 #include <cell/fs/cell_fs_file_api.h>
+#include <string.h>
 
 extern "C" int chara_start(size_t args, void* argp);
 extern "C" int chara_stop(size_t args, void* argp);
